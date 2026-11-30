@@ -1,10 +1,10 @@
-# CodeMentor 1.2.4 — Java / JavaWeb 学习教练
+# CodeMentor 1.4.1 · Java / JavaWeb 学习教练
 
 CodeMentor 是运行在 IntelliJ IDEA 内的个人学习插件。它围绕“理解自己的代码 → 自己修改 → 验证结果 → 复习薄弱点”工作，不自动改代码、不生成完整项目，也不代写课程或毕业设计。
 
-当前补丁版本日期：2026-08-24；1.2.0 功能基线日期：2026-08-22。
+1.4.1 本地整合包位于 `build/distributions/code-mentor-1.4.1.zip`。代码导师包含 1.3.0 学习工作台，并保留项目画像与编码指导。跟课助手可单独使用。
 
-[安装与升级](docs/INSTALL.md) · [1.2.4 修复说明](docs/BUGFIX-1.2.4.md) · [1.2.3 修复说明](docs/BUGFIX-1.2.3.md) · [1.2.2 修复说明](docs/BUGFIX-1.2.2.md) · [1.2.1 修复说明](docs/BUGFIX-1.2.1.md) · [1.2.0 体验升级](docs/UX-RELEASE-1.2.md) · [隐私说明](PRIVACY.md) · [架构文档](docs/ARCHITECTURE.md) · [方案与路线](最终方案.md) · [变更记录](CHANGELOG.md)
+[安装与升级](docs/INSTALL.md) · [1.3.0 学习工作台](docs/UX-RELEASE-1.3.md) · [1.2.4 修复说明](docs/BUGFIX-1.2.4.md) · [1.2.3 修复说明](docs/BUGFIX-1.2.3.md) · [1.2.2 修复说明](docs/BUGFIX-1.2.2.md) · [1.2.1 修复说明](docs/BUGFIX-1.2.1.md) · [1.2.0 体验升级](docs/UX-RELEASE-1.2.md) · [隐私说明](PRIVACY.md) · [架构文档](docs/ARCHITECTURE.md) · [方案与路线](最终方案.md) · [变更记录](CHANGELOG.md)
 
 ## 主要能力
 
@@ -23,7 +23,7 @@ CodeMentor 是运行在 IntelliJ IDEA 内的个人学习插件。它围绕“理
 
 项目根目录可放置 `.codementor/rules.md`，用于补充个人学习约定。该文件会随评审上下文发送，请勿写入密钥或无权披露的信息。
 
-## 本次开发改进（未发布）
+## 下一步编码指导和代码讲解
 
 - 新增独立的“下一步编码指导”模式：先填写可选目标（最多 1,000 字），再得到一个亲手完成的步骤。目标不明确时，导师先提出澄清问题；不直接提供完整实现。
 - 入口在编辑器右键、侧栏空状态以及“更多…”菜单；可以继续追问、取消请求或重新发起指导。指导任务使用中性标签，不计入评审错误历史，也不提供“修改验证”。
@@ -32,8 +32,6 @@ CodeMentor 是运行在 IntelliJ IDEA 内的个人学习插件。它围绕“理
 - 总代码上下文仍限制在 16,000 字符，优先保留目标；目标和辅助背景中的省略会明确标记。学习目标经过同一脱敏、预览、授权和缓存隔离流程，只存于当前项目内存，不写入历史。
 
 操作时请选中代码，或把光标放在已有方法 / 带 TODO 的方法骨架内。未开启项目画像时，上下文仍限于当前 Java 文件和 `.codementor/rules.md`。
-
-上一轮本地验证（不含下面的“老师式讲解与项目画像”）：142 项测试全部通过（0 失败、0 错误、0 跳过），插件项目配置与结构检查通过；使用 JDK 17 与 IDEA 2024.1.1 构建。测试安装包为 `build/distributions/code-mentor-1.2.6.zip`，尚未进行 Plugin Verifier 或真实模型交互验收。
 
 ### 老师式讲解与项目画像
 
@@ -48,6 +46,19 @@ CodeMentor 是运行在 IntelliJ IDEA 内的个人学习插件。它围绕“理
 画像是声明级摘要，不是跨文件语义分析：导师知道 `UserService` 有哪些方法、谁实现了它、它依赖什么，但看不到这些方法的方法体，提示词也禁止它臆测实现。
 
 这部分改动的验证状态：新增与既有的 146 项纯单元测试（不依赖 IDE 的部分）在开发环境中通过；主代码只针对手写的 IntelliJ API 桩做过编译检查。**尚未**执行 `gradlew test`（含平台夹具测试）、`buildPlugin`、Plugin Verifier 或真实模型交互验收，合入前请先在本机跑一遍。
+
+## 跟课助手
+
+打开 IDEA 的 **CodeMentor** 工具窗口，在「代码导师」和「跟课助手」间切换。编辑器右键或快捷键发起的代码评审、解释和指导会打开「代码导师」。
+
+1. 在「跟课助手」点击「添加 / 刷新课程」，粘贴 B 站 BV 视频、分 P 或合集链接。平台暂时无法返回目录时可从「课程管理」选择「手动导入目录」。单个多 P 视频只需一条链接和总集数。
+2. 选择学到的课节，按需标记已看、记录时间点（如 12:40 或 1:05:30），下次可直接继续看或回到绑定的练习方法。目录、进度和练习记录保存在当前 IDEA 项目的本地工作区。
+3. 导入字幕，或在「课程材料」中粘贴讲义、笔记和老师的示例代码。可公开取得的字幕会附带原时间点。
+4. 在侧栏直接提问，可附带当前 Java 选区或方法。切换课节再回来，可以接着写尚未发送的问题。草稿仅在本次工具窗口会话中保留，同一集保存最近 20 轮已发送的问答。将光标放在练习方法中绑定后，可随时检查本集练习。
+5. 练习报告按可核对的课程目标展示代码分析、差异和下一步。点「回看课程依据」可跳到对应片段；有多条字幕依据时，可按时间和字幕摘录选择。提交独立自测的回答后，可在同一集回看导师反馈。
+
+B 站请求用于读取目录和公开字幕。跟课模型请求使用已有的模型地址、项目授权、文件排除和脱敏预览，可包含当前课的资料、问题、近期对话以及选定的 Java 上下文。
+
 
 ## 1.2.4 模型空内容与导师协议修复
 
@@ -113,7 +124,7 @@ CodeMentor 是运行在 IntelliJ IDEA 内的个人学习插件。它围绕“理
 
 核对日期：2026-11-12（新加坡时间）。官方构建号与平台 Java 版本依据 [Build Number Ranges](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)；当时最新稳定版是 IntelliJ IDEA 2026.3。
 
-当前发行版 1.2.6 在 `gradle.properties` 中声明 `pluginSinceBuild=241`、`pluginUntilBuild=241.*`，因此**只有 IntelliJ IDEA 2024.1.x 可以安装**。2026-08-24 的 Plugin Verifier 已判定兼容 IntelliJ IDEA 2024.1.1（IC-241.15989.150）。
+本地整合版 1.4.1 在 `gradle.properties` 中声明 `pluginSinceBuild=241`、`pluginUntilBuild=241.*`，因此**只有 IntelliJ IDEA 2024.1.x 可以安装**。JetBrains Plugin Verifier 已确认 1.4.1 与 IntelliJ IDEA Community 2024.1.1（IC-241.15989.150）兼容。
 
 目标是兼容 2024.1 到当前最新稳定版的全部 IntelliJ IDEA 大版本。在用 Plugin Verifier 完成验证并放宽 `until-build` 之前，下表中标记为「暂不兼容」的版本都无法安装，将在后续开发中补充。
 
@@ -142,7 +153,7 @@ CodeMentor 是运行在 IntelliJ IDEA 内的个人学习插件。它围绕“理
 .\gradlew.bat clean test verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin buildPlugin
 ```
 
-已验证的 1.2.4 产物位于 `build/distributions/code-mentor-1.2.4.zip`。通过 `Settings / Preferences → Plugins → Install Plugin from Disk...` 选择该 ZIP；完整步骤、升级、回退和卸载说明见 [安装指南](docs/INSTALL.md)。2026-08-24 发布流水线通过 124 项测试（0 失败/错误/跳过）、项目配置与插件结构检查，Plugin Verifier 判定兼容 IntelliJ IDEA 2024.1.1（IC-241.15989.150）。安装包为 269,733 bytes（约 263.4 KiB），SHA-256：`F2DC02FA35DDABD6A52221E7B882018C29E31BCC112FD55343AADB05CF89BF02`。
+在 IDEA 中打开 Settings / Preferences → Plugins → Install Plugin from Disk…，选择本地构建的安装包。升级、回退和卸载步骤见 [安装指南](docs/INSTALL.md)。
 
 开发时启动沙箱 IDE：
 

@@ -177,7 +177,7 @@ public final class PsiContextExtractor {
                 .withTargetIdentity(targetIdentity);
     }
 
-    private static String methodIdentity(PsiClass containingClass, PsiMethod method) {
+    public static String methodIdentity(PsiClass containingClass, PsiMethod method) {
         if (containingClass == null || method == null) return "";
         String owner = containingClass.getQualifiedName();
         if (owner == null || owner.isBlank()) owner = containingClass.getName();

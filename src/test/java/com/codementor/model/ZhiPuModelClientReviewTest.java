@@ -1,5 +1,6 @@
 package com.codementor.model;
 
+import com.codementor.review.GuideStep;
 import com.codementor.review.ReviewContext;
 import com.codementor.review.ReviewResult;
 import com.codementor.review.ReviewService;
@@ -90,6 +91,7 @@ class ZhiPuModelClientReviewTest {
         assertEquals(2, attempts.get());
         assertEquals(2, requestBodies.size());
         assertTrue(requestBodies.get(1).contains("完整 JSON"));
+        assertFalse(requestBodies.get(1).contains("逐字复制"));
     }
 
     @Test
@@ -155,6 +157,130 @@ class ZhiPuModelClientReviewTest {
             assertTrue(body.contains("添加边界校验"));
             assertFalse(body.contains("goal-secret-value"));
         }
+        assertTrue(bodies.get(1).contains("逐字复制"));
+    }
+
+    @Test
+    void explanationKeepsGroundedPointsInsteadOfFailingWhenOnePointIsNotInTheTarget()
+            throws Exception {
+        String target = "return left + right;";
+        AtomicInteger attempts = new AtomicInteger();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/chat", exchange -> {
+            attempts.incrementAndGet();
+            respond(exchange, successResponse(explanation(
+                    List.of(point(target), point("return Math.addExact(left, right);")),
+                    List.of(new String[] {"return left + right;", "返回两数之和"},
+                            new String[] {"log.debug(left);", "模型编造的步骤"})).toString()));
+        });
+        server.start();
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<ReviewResult> result = new AtomicReference<>();
+        AtomicReference<String> failure = new AtomicReference<>();
+
+        new ZhiPuModelClient(HttpClient.newHttpClient(), () -> "test-key").review(
+                config(), context().withReviewMode(ReviewMode.EXPLAIN),
+                "explain-partially-grounded", callback(done, result, failure));
+
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+        assertNull(failure.get(), failure.get());
+        assertEquals(1, attempts.get());
+        assertEquals("这个方法把两个数相加后返回。", result.get().summary());
+        assertEquals(1, result.get().suggestions().size());
+        assertEquals(target, result.get().suggestions().get(0).getEvidence());
+        assertEquals(List.of("返回两数之和"),
+                result.get().steps().stream().map(GuideStep::what).toList());
+    }
+
+    @Test
+    void explanationRetriesWithEvidenceCorrectionWhenNoPointQuotesTheTarget() throws Exception {
+        String target = "return left + right;";
+        AtomicInteger attempts = new AtomicInteger();
+        List<String> bodies = new CopyOnWriteArrayList<>();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/chat", exchange -> {
+            bodies.add(new String(
+                    exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, successResponse(explanation(
+                    List.of(point(attempts.incrementAndGet() == 1
+                            ? "return Math.addExact(left, right);" : target)),
+                    List.of()).toString()));
+        });
+        server.start();
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicReference<ReviewResult> result = new AtomicReference<>();
+        AtomicReference<String> failure = new AtomicReference<>();
+
+        new ZhiPuModelClient(HttpClient.newHttpClient(), () -> "test-key").review(
+                config(), context().withReviewMode(ReviewMode.EXPLAIN),
+                "explain-retry-with-correction", callback(done, result, failure));
+
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+        assertNull(failure.get(), failure.get());
+        assertEquals(2, attempts.get());
+        assertEquals(target, result.get().suggestions().get(0).getEvidence());
+        assertFalse(bodies.get(0).contains("逐字复制"));
+        assertTrue(bodies.get(1).contains("逐字复制"));
+        assertTrue(bodies.get(1).contains("完整 JSON"));
+    }
+
+    private ModelRequestConfig config() {
+        return new ModelRequestConfig(
+                "http://127.0.0.1:" + server.getAddress().getPort() + "/chat", "test-model",
+                CodeMentorSettings.TeachingLevel.BEGINNER, ModelRequestConfig.CURRENT_PROMPT_SCHEMA);
+    }
+
+    private static ReviewService.Callback callback(
+            CountDownLatch done,
+            AtomicReference<ReviewResult> result,
+            AtomicReference<String> failure) {
+        return new ReviewService.Callback() {
+            @Override
+            public void onSuccess(ReviewResult reviewResult) {
+                result.set(reviewResult);
+                done.countDown();
+            }
+
+            @Override
+            public void onFailure(String message) {
+                failure.set(message);
+                done.countDown();
+            }
+        };
+    }
+
+    private static JsonObject point(String evidence) {
+        JsonObject point = new JsonObject();
+        point.addProperty("category", "JAVA_USAGE");
+        point.addProperty("certainty", "MEDIUM");
+        point.addProperty("title", "return 把结果交还给调用方");
+        point.addProperty("evidence", evidence);
+        point.addProperty("hint", "如果没有 return，调用方能拿到结果吗？");
+        point.addProperty("explanation", "return 后面的表达式就是方法的返回值。");
+        point.addProperty("knowledgePoint", "return 语句");
+        point.addProperty("verificationCriteria", "能说出 return 的作用");
+        point.addProperty("nextStep", "把 return 去掉再观察编译错误");
+        point.addProperty("selfCheckQuestion", "return 后面可以跟表达式吗？");
+        return point;
+    }
+
+    /** 解释模式的完整响应：摘要、可选的逐段讲解和若干理解要点。 */
+    private static JsonObject explanation(List<JsonObject> points, List<String[]> walkthrough) {
+        JsonObject root = new JsonObject();
+        root.addProperty("summary", "这个方法把两个数相加后返回。");
+        JsonArray steps = new JsonArray();
+        for (String[] step : walkthrough) {
+            JsonObject object = new JsonObject();
+            object.addProperty("code", step[0]);
+            object.addProperty("what", step[1]);
+            object.addProperty("why", "说明这一段的作用");
+            steps.add(object);
+        }
+        root.add("walkthrough", steps);
+        JsonArray suggestions = new JsonArray();
+        for (JsonObject point : points) suggestions.add(point);
+        root.add("suggestions", suggestions);
+        return root;
     }
 
     private static ReviewContext context() {

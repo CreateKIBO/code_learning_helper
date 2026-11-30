@@ -21,7 +21,6 @@ import com.intellij.ui.components.JBTextArea;
 import com.intellij.util.ui.JBUI;
 
 import javax.swing.BorderFactory;
-import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JMenuItem;
@@ -53,10 +52,10 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
     SuggestionCardPanel(Project project, Suggestion suggestion) {
         this.project = project;
         this.suggestion = suggestion;
-        setLayout(new BorderLayout(0, 6));
+        setLayout(new BorderLayout(0, 10));
         setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createLineBorder(JBColor.border(), 1),
-                JBUI.Borders.empty(10)));
+                JBUI.Borders.empty(14)));
         setOpaque(true);
         setBackground(JBColor.background());
         getAccessibleContext().setAccessibleName("CodeMentor 建议：" + suggestion.getTitle());
@@ -69,7 +68,12 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
     private JComponent buildLearningPath() {
         JPanel content = verticalPanel();
         content.add(buildTitle());
-        content.add(textSection("代码依据", suggestion.getEvidence(), null));
+        JPanel evidence = new JPanel(new BorderLayout(0, 4));
+        evidence.setOpaque(false);
+        evidence.setBorder(JBUI.Borders.emptyTop(8));
+        evidence.add(new JBLabel("代码依据"), BorderLayout.NORTH);
+        evidence.add(codeBlock(suggestion.getEvidence()), BorderLayout.CENTER);
+        content.add(evidence);
         content.add(textSection("先想一想", suggestion.getHint(), JBColor.GRAY));
         // 解释模式先讲清楚，再给阅读路径；评审和编码指导先给要做的事，讲解按需展开。
         if (currentMode() != ReviewMode.EXPLAIN) {
@@ -93,20 +97,26 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
         }
     }
 
-    private JBLabel buildTitle() {
+    private JComponent buildTitle() {
         String prefix = currentMode() == ReviewMode.NEXT_STEP
                 ? "编码任务 · " + suggestion.getCategory().getLabel()
                 : currentMode() == ReviewMode.EXPLAIN
                 ? "理解要点 · " + suggestion.getCategory().getLabel()
                 : suggestion.getCategory().getLabel() + " · "
                         + certaintyLabel(suggestion.getCertainty());
-        JBLabel title = new JBLabel(
-                prefix + " — " + suggestion.getTitle(),
+        JPanel heading = new JPanel(new BorderLayout(0, 6));
+        heading.setOpaque(false);
+        JBLabel metadata = new JBLabel(
+                prefix,
                 categoryIcon(suggestion.getCategory()),
                 JBLabel.LEFT);
-        title.setFont(title.getFont().deriveFont(Font.BOLD));
-        title.setBorder(JBUI.Borders.emptyBottom(4));
-        return title;
+        metadata.setForeground(MentorUi.ACCENT);
+        JBTextArea title = MentorUi.text(suggestion.getTitle());
+        title.setFont(title.getFont().deriveFont(Font.BOLD, title.getFont().getSize2D() + 2));
+        title.getAccessibleContext().setAccessibleName("建议标题");
+        heading.add(metadata, BorderLayout.NORTH);
+        heading.add(title, BorderLayout.CENTER);
+        return heading;
     }
 
     private JComponent buildProgressiveDetails() {
@@ -353,14 +363,11 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
     }
 
     private static JPanel verticalPanel() {
-        JPanel panel = new JPanel();
-        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
-        panel.setOpaque(false);
-        return panel;
+        return MentorUi.stack();
     }
 
     private static JPanel actionRow() {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 3));
+        JPanel panel = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(3)));
         panel.setOpaque(false);
         return panel;
     }
@@ -390,13 +397,8 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
         label.setFont(label.getFont().deriveFont(Font.BOLD));
         panel.add(label, BorderLayout.NORTH);
 
-        JBTextArea value = new JBTextArea(text == null ? "" : text);
-        value.setEditable(false);
-        value.setLineWrap(true);
-        value.setWrapStyleWord(true);
-        value.setOpaque(false);
-        value.setBorder(JBUI.Borders.empty());
-        value.setFocusable(false);
+        JBTextArea value = MentorUi.text(text);
+        value.getAccessibleContext().setAccessibleName(title);
         if (color != null) value.setForeground(color);
         panel.add(value, BorderLayout.CENTER);
         return panel;
@@ -410,7 +412,7 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
         area.setRows(Math.max(2, Math.min(10, area.getLineCount())));
         area.setColumns(32);
         area.setBorder(JBUI.Borders.empty(6));
-        area.getAccessibleContext().setAccessibleName("参考代码");
+        area.getAccessibleContext().setAccessibleName("代码片段");
         JBScrollPane scroll = new JBScrollPane(
                 area,
                 JScrollPane.VERTICAL_SCROLLBAR_AS_NEEDED,

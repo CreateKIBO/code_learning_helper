@@ -61,12 +61,11 @@ intellijPlatform {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
         changeNotes = """
-            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-08-24</h3>
+            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-11-30</h3>
             <ul>
-                <li>Consolidates the four model operations onto one shared execution skeleton and moves the Settings connection probe into a dedicated ConnectionTester class.</li>
-                <li>Centralizes coordinator configuration capture and outbound guard checks in a single tested helper used by review, verification, follow-up and exercise flows.</li>
-                <li>Extracts the learning-summary HTML builder into a pure, unit-tested formatter.</li>
-                <li>Derives the evidence length bounds inside prompts from the validator constants, and names temperature, cache capacity and reminder thresholds.</li>
+                <li>Ask a question directly from code feedback and get beginner explanations that trace a small input.</li>
+                <li>Keep unsent questions while switching lessons and save playback positions in hours, minutes and seconds.</li>
+                <li>Choose a cited subtitle excerpt to revisit from the practice report.</li>
             </ul>
         """.trimIndent()
 

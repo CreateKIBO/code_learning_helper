@@ -373,6 +373,10 @@ public final class ReviewSession {
                 new VerificationResult(VerificationStatus.IDLE, "", ""));
     }
     public FeedbackType getFeedback(String suggestionId) { return feedback.get(suggestionId); }
+
+    public boolean hasViewedExplanation(String suggestionId) {
+        return viewedExplanations.contains(suggestionId);
+    }
     public FollowUpResult getFollowUpResult(String suggestionId) {
         return followUpResults.getOrDefault(suggestionId, FollowUpResult.idle());
     }

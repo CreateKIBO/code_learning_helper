@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -105,6 +106,31 @@ class EvidenceGroundingValidatorTest {
                         result,
                         "// 技术标签：Spring MVC\nResult load() { return ok(); }",
                         "Result load() { return ok(); }"));
+    }
+
+    @Test
+    void explanationKeepsGroundedPointsAndDropsOnlyTheUnverifiableOne() throws Exception {
+        String target = "return left + right;";
+        Suggestion grounded = suggestion(target);
+        ReviewResult result = new ReviewResult("解释加法", List.of(
+                grounded, suggestion("return Math.addExact(left, right);")));
+
+        ReviewResult kept = EvidenceGroundingValidator.keepGroundedPoints(
+                result, "int add(int left, int right) { " + target + " }", target);
+
+        assertEquals(List.of(grounded), kept.suggestions());
+        assertEquals("解释加法", kept.summary());
+    }
+
+    @Test
+    void explanationStillFailsWhenNotASinglePointQuotesTheTarget() {
+        ReviewResult result = new ReviewResult("解释加法",
+                List.of(suggestion("return Math.addExact(left, right);")));
+
+        assertThrows(
+                EvidenceGroundingValidator.GroundingException.class,
+                () -> EvidenceGroundingValidator.keepGroundedPoints(
+                        result, "return left + right;", "return left + right;"));
     }
 
     @Test

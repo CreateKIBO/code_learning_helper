@@ -66,7 +66,7 @@ abstract class AbstractMentorAction extends AnAction implements DumbAware {
         ToolWindow toolWindow = ToolWindowManager.getInstance(project)
                 .getToolWindow(MentorToolWindowFactory.TOOL_WINDOW_ID);
         if (toolWindow != null && toolWindow.isAvailable()) {
-            toolWindow.activate(null);
+            toolWindow.activate(() -> MentorToolWindowFactory.selectCodeMentor(toolWindow));
         }
     }
 }

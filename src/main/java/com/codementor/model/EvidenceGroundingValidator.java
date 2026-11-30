@@ -4,6 +4,7 @@ import com.codementor.review.GuideStep;
 import com.codementor.review.ReviewResult;
 import com.codementor.review.Suggestion;
 import com.codementor.review.VerificationResult;
+import com.intellij.openapi.diagnostic.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -18,6 +19,7 @@ final class EvidenceGroundingValidator {
     /** 逐段讲解的代码片段允许比建议证据更短（如 {@code i++}），但不能短到没有定位意义。 */
     static final int MIN_NORMALIZED_STEP_CODE_CHARS = 3;
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final Logger LOG = Logger.getInstance(EvidenceGroundingValidator.class);
 
     private EvidenceGroundingValidator() {}
 
@@ -71,6 +73,32 @@ final class EvidenceGroundingValidator {
         return kept.size() == result.steps().size() ? result : result.withSteps(kept);
     }
 
+    /**
+     * 解释模式只丢弃证据无法核对的理解要点，不让一条不合格的 evidence 作废整次讲解：
+     * 摘要是概述，逐段讲解另有校验，其余要点仍然有据可读。要点不进入修改验证流程，
+     * 所以不需要像评审建议那样“一条不合格就整次重试”。一条有据的要点都不剩时才视为无法核对。
+     */
+    static ReviewResult keepGroundedPoints(
+            ReviewResult result,
+            String sentModelContext,
+            String allowedSourceCode) throws GroundingException {
+        List<Suggestion> kept = new ArrayList<>();
+        for (Suggestion suggestion : result.suggestions()) {
+            if (isGrounded(suggestion.getEvidence(), sentModelContext, allowedSourceCode)) {
+                kept.add(suggestion);
+            }
+        }
+        if (kept.size() < result.suggestions().size()) {
+            // 只记录数量：模型原文不写入 IDE 日志。
+            LOG.warn("解释模式丢弃了 " + (result.suggestions().size() - kept.size())
+                    + " 条证据无法核对的理解要点");
+        }
+        if (kept.isEmpty()) throw new GroundingException();
+        return kept.size() == result.suggestions().size()
+                ? result
+                : result.withSuggestions(List.copyOf(kept));
+    }
+
     static VerificationResult requireGrounded(
             VerificationResult result,
             String sentCurrentContext,
@@ -84,13 +112,18 @@ final class EvidenceGroundingValidator {
             String rawEvidence,
             String sentContext,
             String allowedSourceCode) throws GroundingException {
-        String evidence = normalize(stripWrappingQuotes(rawEvidence));
-        if (evidence.length() < MIN_NORMALIZED_EVIDENCE_CHARS
-                || evidence.length() > MAX_NORMALIZED_EVIDENCE_CHARS
-                || !normalize(sentContext).contains(evidence)
-                || !normalize(allowedSourceCode).contains(evidence)) {
+        if (!isGrounded(rawEvidence, sentContext, allowedSourceCode)) {
             throw new GroundingException();
         }
+    }
+
+    private static boolean isGrounded(
+            String rawEvidence, String sentContext, String allowedSourceCode) {
+        String evidence = normalize(stripWrappingQuotes(rawEvidence));
+        return evidence.length() >= MIN_NORMALIZED_EVIDENCE_CHARS
+                && evidence.length() <= MAX_NORMALIZED_EVIDENCE_CHARS
+                && normalize(sentContext).contains(evidence)
+                && normalize(allowedSourceCode).contains(evidence);
     }
 
     private static String normalize(String value) {

@@ -13,6 +13,8 @@ import com.codementor.review.ReviewCoordinator;
 import com.codementor.review.ReviewMode;
 import com.codementor.review.ReviewStatus;
 import com.codementor.review.Suggestion;
+import com.codementor.review.FeedbackType;
+import com.codementor.review.VerificationStatus;
 import com.codementor.settings.CodeMentorProjectConsent;
 import com.codementor.settings.CodeMentorConfigurable;
 import com.codementor.settings.CodeMentorSettings;
@@ -62,7 +64,7 @@ import java.util.stream.Collectors;
  *
  * <p>按状态分别渲染：
  * <ul>
- *   <li>IDLE：居中图标 + 引导文案（空状态）</li>
+ *   <li>IDLE：学习工作台和当前方法操作</li>
  *   <li>REQUESTING：评审中提示</li>
  *   <li>SUCCESS：总结 + 逐段讲解/整体思路（如有）+ 建议卡片列表 + 顶部「重新评审」按钮</li>
  *   <li>EXPIRED：橙色醒目横幅 + 「重新评审」按钮</li>
@@ -90,7 +92,8 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     private final Project project;
     /** 构造时缓存会话引用；dispose 阶段项目服务容器可能已销毁，不能再做服务查找。 */
     private final ReviewSession session;
-    private final JBLabel headerLabel = new JBLabel();
+    private final JBTextArea headerLabel = MentorUi.text("");
+    private final JBTextArea contextLabel = MentorUi.text("");
     private final JBLabel statusLabel = new JBLabel();
     /** 项目画像状态：让用户随时知道导师是“只看当前文件”还是“记得整个项目”。 */
     private final JBLabel knowledgeLabel = new JBLabel();
@@ -101,6 +104,8 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
             new AsyncProcessIcon("CodeMentor background activity");
     private final JButton reReviewButton = new JButton("重新评审");
     private final JButton exerciseButton = new JButton("生成小练习");
+    private final JButton switchModeButton = new JButton("解释代码");
+    private final JButton askButton = new JButton("问导师…");
     private final JButton moreButton = new JButton("更多…");
     private final JMenuItem previewItem = new JMenuItem("查看发送预览");
     private final JMenuItem summaryItem = new JMenuItem("查看学习统计");
@@ -108,10 +113,11 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     private final JMenuItem privacyItem = new JMenuItem("隐私与数据…");
     private final JMenuItem knowledgeItem = new JMenuItem("项目画像…");
     private final JMenuItem settingsItem = new JMenuItem("打开 CodeMentor 设置…");
-    private final JPanel cardsPanel = new JPanel(new BorderLayout());
+    private final JPanel cardsPanel = new MentorUi.Content();
     private final JPanel contentPanel = new JPanel(new BorderLayout());
     private JBScrollPane scrollPane;
     private String renderedReviewId = "";
+    private boolean pendingOnly;
     /** 会话监听器，存成字段以便 dispose 时能退订同一个实例。 */
     private final ReviewSession.Listener sessionListener = this::onSessionChanged;
     private CompletableFuture<?> exportFuture;
@@ -152,14 +158,17 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     }
 
     private void setupUi() {
-        headerLabel.setFont(headerLabel.getFont().deriveFont(Font.BOLD, 13f));
-        headerLabel.setBorder(JBUI.Borders.empty(8, 10, 2, 10));
+        headerLabel.setFont(headerLabel.getFont().deriveFont(Font.BOLD, 16f));
+        headerLabel.getAccessibleContext().setAccessibleName("当前学习目标");
+        contextLabel.setForeground(JBColor.GRAY);
 
         statusLabel.setForeground(JBColor.GRAY);
 
         // 重新评审按钮：复用已注册的 ReviewAction，不重复造逻辑
         reReviewButton.setToolTipText("重新评审当前方法（相当于 Alt+M）");
         reReviewButton.addActionListener(e -> triggerCurrentModeAction());
+        switchModeButton.addActionListener(e -> triggerAction(currentMode(session) == ReviewMode.EXPLAIN
+                ? REVIEW_ACTION_ID : EXPLAIN_ACTION_ID));
         exportItem.setToolTipText("把本地学习记录导出为 Markdown 复习清单");
         exportItem.addActionListener(e -> exportLearningHistory());
         exerciseButton.setToolTipText(
@@ -191,8 +200,12 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
 
         // 头部依次显示目标、状态和分层动作，适配窄侧栏。
         JPanel headerLine = new JPanel(new BorderLayout(8, 2));
-        headerLine.setBorder(JBUI.Borders.empty(2, 10, 6, 10));
-        headerLine.add(headerLabel, BorderLayout.NORTH);
+        headerLine.setBorder(JBUI.Borders.empty(14, 14, 6, 14));
+        JPanel identity = new JPanel(new BorderLayout(0, 5));
+        identity.add(headerLabel, BorderLayout.NORTH);
+        identity.add(contextLabel, BorderLayout.CENTER);
+        identity.setBorder(JBUI.Borders.emptyBottom(8));
+        headerLine.add(identity, BorderLayout.NORTH);
         JPanel statusLine = new JPanel(new BorderLayout(8, 0));
         statusLine.setOpaque(false);
         statusLine.add(statusLabel, BorderLayout.CENTER);
@@ -205,9 +218,14 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
 
         JPanel topPanel = new JPanel(new BorderLayout());
         topPanel.add(headerLine, BorderLayout.CENTER);
-        JPanel topActions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 4));
-        topActions.add(exerciseButton);
+        JPanel topActions = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(4)));
+        topActions.setBorder(JBUI.Borders.empty(0, 10, 8, 10));
         topActions.add(reReviewButton);
+        topActions.add(switchModeButton);
+        askButton.setToolTipText("针对当前 Java 选区或方法提问");
+        askButton.addActionListener(event -> triggerAction(ASK_ACTION_ID));
+        topActions.add(askButton);
+        topActions.add(exerciseButton);
         topActions.add(moreButton);
         topPanel.add(topActions, BorderLayout.SOUTH);
         // 按钮初始不显示，等评审成功/过期/失败时才出现
@@ -256,6 +274,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         String currentReviewId = session.getLearningReviewId();
         boolean preserveScroll = !currentReviewId.isBlank()
                 && currentReviewId.equals(renderedReviewId);
+        if (!currentReviewId.equals(renderedReviewId)) pendingOnly = false;
         int previousScroll = scrollPane == null
                 ? 0
                 : scrollPane.getVerticalScrollBar().getValue();
@@ -270,10 +289,11 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 || session.getContext().getTechnologyTags().isEmpty()
                 ? "—"
                 : String.join("、", session.getContext().getTechnologyTags());
-        headerLabel.setText("<html><b>" + escape(target) + "</b><br>"
-                + escape(mode.getLabel()) + " · " + escape(role)
-                + ("—".equals(tags) ? "" : " · " + escape(tags))
-                + "</html>");
+        headerLabel.setText(session.getContext() == null ? "CodeMentor" : target);
+        contextLabel.setText(session.getContext() == null ? "你的 Java / JavaWeb 学习工作台"
+                : mode.getLabel() + " · " + role + ("—".equals(tags) ? "" : " · " + tags));
+        headerLabel.setToolTipText(session.getContext() == null ? "从当前方法开始学习"
+                : session.getContext().getFilePath());
 
         // 状态行
         statusLabel.setText(
@@ -287,6 +307,9 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 || status == ReviewStatus.EXPIRED
                 || status == ReviewStatus.FAILED;
         reReviewButton.setVisible(showButton);
+        switchModeButton.setVisible(showButton);
+        askButton.setVisible(showButton);
+        switchModeButton.setText(mode == ReviewMode.EXPLAIN ? "评审代码" : "解释代码");
         reReviewButton.setText(
                 switch (mode) {
                     case EXPLAIN -> "重新解释";
@@ -307,8 +330,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         if (status == ReviewStatus.SUCCESS && session.getSuggestions() != null) {
             reviewContent = buildSuccessList(session.getSuggestions());
         } else if (status == ReviewStatus.EXPIRED) {
-            JPanel expiredContent = new JPanel();
-            expiredContent.setLayout(new BoxLayout(expiredContent, BoxLayout.Y_AXIS));
+            JPanel expiredContent = MentorUi.stack();
             expiredContent.add(buildExpiryBanner());
             if (session.getSuggestions() != null) {
                 expiredContent.add(buildSuccessList(session.getSuggestions()));
@@ -326,8 +348,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         if (exerciseResult.getStatus() == ExerciseResult.Status.IDLE) {
             cardsPanel.add(reviewContent, position);
         } else {
-            JPanel stack = new JPanel();
-            stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
+            JPanel stack = MentorUi.stack();
             stack.add(buildExercisePanel(exerciseResult));
             stack.add(Box.createVerticalStrut(8));
             stack.add(reviewContent);
@@ -349,68 +370,62 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
 
     // ---------------- 各状态的渲染组件 ----------------
 
-    /** Empty state with direct first-use actions instead of a dead-end hint. */
+    /** A compact learning path; every action remains reachable in a narrow sidebar. */
     private JComponent buildEmptyState() {
-        JPanel box = new JPanel();
-        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setBorder(new EmptyBorder(40, 20, 40, 20));
+        JPanel path = MentorUi.stack();
+        path.setBorder(JBUI.Borders.empty(10, 14, 20, 14));
+        JPanel introduction = new JPanel(new BorderLayout(0, 10));
+        MentorUi.accentSurface(introduction);
+        JBTextArea title = MentorUi.text("从读懂一个方法开始。");
+        title.setFont(title.getFont().deriveFont(Font.BOLD, 20f));
+        introduction.add(title, BorderLayout.NORTH);
+        introduction.add(MentorUi.text("把光标放进 Java 方法，或选中一段代码。每次理解一个知识点，再亲手验证它。"), BorderLayout.CENTER);
+        path.add(introduction);
+        path.add(Box.createVerticalStrut(JBUI.scale(16)));
 
-        JBLabel icon = new JBLabel(AllIcons.General.Balloon, SwingConstants.CENTER);
-        icon.setAlignmentX(Component.CENTER_ALIGNMENT);
-        icon.setIconTextGap(0);
-
-        JBLabel title = new JBLabel("CodeMentor 教练");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 16f));
-        title.setAlignmentX(Component.CENTER_ALIGNMENT);
-        title.setBorder(new EmptyBorder(14, 0, 6, 0));
-
-        JBLabel hint1 = new JBLabel("把光标放在方法内，选择你现在的学习目标");
-        hint1.setForeground(JBColor.GRAY);
-        hint1.setAlignmentX(Component.CENTER_ALIGNMENT);
-
-        JBLabel hint2 = new JBLabel("模型只给证据、提示和自测，不会自动修改源码");
-        hint2.setForeground(JBColor.GRAY);
-        hint2.setFont(hint2.getFont().deriveFont(11f));
-        hint2.setAlignmentX(Component.CENTER_ALIGNMENT);
-        hint2.setBorder(new EmptyBorder(4, 0, 0, 0));
-
-        JPanel actions = new JPanel(new GridLayout(0, 2, 6, 6));
-        actions.setOpaque(false);
-        JButton review = new JButton("评审当前代码");
-        review.addActionListener(event -> triggerAction(REVIEW_ACTION_ID));
-        JButton explain = new JButton("解释当前代码");
-        explain.addActionListener(event -> triggerAction(EXPLAIN_ACTION_ID));
-        JButton nextStep = new JButton("下一步怎么写");
-        nextStep.addActionListener(event -> triggerAction(NEXT_STEP_ACTION_ID));
         JButton ask = new JButton("带着问题问导师…");
         ask.setToolTipText("针对选中的代码或当前方法提一个具体问题");
         ask.addActionListener(event -> triggerAction(ASK_ACTION_ID));
-        JButton knowledge = new JButton("项目画像…");
-        knowledge.setToolTipText("允许导师读取整个项目并记住它的结构和写法");
-        knowledge.addActionListener(event -> ProjectKnowledgeDialogs.manage(project));
-        JButton settings = new JButton("配置模型…");
+        JButton nextStep = new JButton("下一步怎么写");
+        nextStep.addActionListener(event -> triggerAction(NEXT_STEP_ACTION_ID));
+        path.add(buildStartStep("01  理解代码", "梳理执行流程、职责与关键写法。", "解释当前代码", "Alt+Shift+M",
+                () -> triggerAction(EXPLAIN_ACTION_ID), ask));
+        path.add(buildStartStep("02  改进写法", "从原文证据出发，找到一个最小改进。", "评审当前代码", "Alt+M",
+                () -> triggerAction(REVIEW_ACTION_ID), nextStep));
+        path.add(buildStartStep("03  验证与巩固", "修改后在建议卡片中验证，再用小练习巩固。", "生成小练习", "从薄弱知识点开始",
+                () -> ExerciseCoordinator.getInstance(project).generate()));
+        JButton settings = new JButton("首次使用？配置模型…");
         settings.addActionListener(event -> openSettings());
-        actions.add(review);
-        actions.add(explain);
-        actions.add(nextStep);
-        actions.add(ask);
+        JButton knowledge = new JButton("项目画像…");
+        knowledge.setToolTipText("查看或更新导师记住的项目结构和写法");
+        knowledge.addActionListener(event -> ProjectKnowledgeDialogs.manage(project));
+        JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(4)));
         actions.add(knowledge);
         actions.add(settings);
+        path.add(actions);
+        JPanel wrapper = new JPanel(new BorderLayout());
+        wrapper.add(path, BorderLayout.NORTH);
+        return wrapper;
+    }
 
-        JBLabel shortcuts = new JBLabel("快捷键：Alt+M 评审 · Alt+Shift+M 解释");
-        shortcuts.setForeground(JBColor.GRAY);
-        shortcuts.setFont(shortcuts.getFont().deriveFont(11f));
-        shortcuts.setAlignmentX(Component.CENTER_ALIGNMENT);
-        shortcuts.setBorder(new EmptyBorder(6, 0, 0, 0));
-
-        box.add(icon);
-        box.add(title);
-        box.add(hint1);
-        box.add(hint2);
-        box.add(Box.createVerticalStrut(10));
-        box.add(actions);
-        box.add(shortcuts);
-        return box;
+    private JComponent buildStartStep(String title, String detail, String action, String hint, Runnable onClick, JButton... additionalActions) {
+        JPanel step = new JPanel(new BorderLayout(0, 6));
+        step.setBorder(JBUI.Borders.empty(0, 0, 16, 0));
+        JBLabel heading = new JBLabel(title);
+        heading.setForeground(MentorUi.ACCENT);
+        heading.setFont(heading.getFont().deriveFont(Font.BOLD));
+        step.add(heading, BorderLayout.NORTH);
+        step.add(MentorUi.text(detail), BorderLayout.CENTER);
+        JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, 0, JBUI.scale(4)));
+        JButton button = new JButton(action);
+        button.addActionListener(event -> onClick.run());
+        actions.add(button);
+        JBLabel shortcut = new JBLabel("  " + hint);
+        shortcut.setForeground(JBColor.GRAY);
+        actions.add(shortcut);
+        for (JButton additional : additionalActions) actions.add(additional);
+        step.add(actions, BorderLayout.SOUTH);
+        return step;
     }
 
     /** Requesting state with local progress context and explicit cancellation. */
@@ -425,7 +440,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 SwingConstants.LEFT);
         title.setFont(title.getFont().deriveFont(Font.BOLD));
         title.setForeground(JBColor.BLUE);
-        JBLabel detail = new JBLabel(
+        JBTextArea detail = MentorUi.text(
                 "正在等待模型并校验结果；复杂请求可能需要 1–2 分钟，可随时取消。");
         detail.setForeground(JBColor.GRAY);
         JButton cancel = new JButton("取消本次请求");
@@ -433,7 +448,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         cancel.addActionListener(event -> ReviewCoordinator.getInstance(project).cancelAll());
         panel.add(title, BorderLayout.NORTH);
         panel.add(detail, BorderLayout.CENTER);
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, 0, 0));
         actions.add(cancel);
         panel.add(actions, BorderLayout.SOUTH);
         return panel;
@@ -441,8 +456,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
 
     /** 成功：建议列表。 */
     private JComponent buildSuccessList(List<Suggestion> suggestions) {
-        JPanel list = new JPanel();
-        list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
+        JPanel list = MentorUi.stack();
         list.setBorder(JBUI.Borders.empty(4, 10, 10, 10));
         ReviewSession session = ReviewSession.getInstance(project);
         boolean explainMode = currentMode(session) == ReviewMode.EXPLAIN;
@@ -455,7 +469,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         }
 
         if (suggestions.isEmpty()) {
-            JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, 4, 0));
             actions.setOpaque(false);
             JButton explain = new JButton("改为解释这段代码");
             explain.setVisible(!explainMode);
@@ -474,23 +488,54 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
             list.add(buildReminderBanner(reminders));
             list.add(Box.createVerticalStrut(8));
         }
-        JBLabel countLabel = new JBLabel("共 " + suggestions.size()
-                + (nextStepMode ? " 个编码任务：" : explainMode ? " 个理解要点：" : " 条建议："));
-        countLabel.setBorder(JBUI.Borders.empty(0, 0, 6, 0));
-        list.add(countLabel);
+        if (!nextStepMode) list.add(buildSessionProgress(suggestions, explainMode));
+        int visible = 0;
         for (Suggestion s : suggestions) {
+            if (pendingOnly && !explainMode && !nextStepMode && !isPending(s)) continue;
             list.add(new SuggestionCardPanel(project, s));
-            list.add(Box.createVerticalStrut(6));
+            list.add(Box.createVerticalStrut(JBUI.scale(12)));
+            visible++;
+        }
+        if (visible == 0) {
+            list.add(MentorUi.text("当前没有待处理建议。取消筛选可回看已解决、误报和设计取舍。"));
         }
         return list;
+    }
+
+    private boolean isPending(Suggestion suggestion) {
+        return suggestion.getCertainty() != Suggestion.Certainty.LOW
+                && session.getFeedback(suggestion.getId()) != FeedbackType.FALSE_POSITIVE
+                && session.getVerificationResult(suggestion.getId()).getStatus() != VerificationStatus.RESOLVED;
+    }
+
+    private JComponent buildSessionProgress(List<Suggestion> suggestions, boolean explainMode) {
+        JPanel progress = new JPanel(new BorderLayout(0, 6));
+        progress.setBorder(JBUI.Borders.empty(2, 0, 10, 0));
+        long viewed = suggestions.stream().filter(s -> session.hasViewedExplanation(s.getId())).count();
+        long resolved = suggestions.stream().filter(s -> session.getVerificationResult(s.getId())
+                .getStatus() == VerificationStatus.RESOLVED).count();
+        long pending = suggestions.stream().filter(this::isPending).count();
+        JBTextArea summary = MentorUi.text("本次学习 · " + suggestions.size() + (explainMode ? " 个要点" : " 条建议")
+                + "\n已读讲解 " + viewed + "/" + suggestions.size()
+                + (explainMode ? "" : "  ·  已解决 " + resolved + "  ·  待处理 " + pending));
+        summary.getAccessibleContext().setAccessibleName("本次学习进度");
+        progress.add(summary, BorderLayout.NORTH);
+        if (!explainMode) {
+            JCheckBox filter = new JCheckBox("只看待处理", pendingOnly);
+            filter.setToolTipText("隐藏已验证解决、标记误报及低置信度的设计取舍；不会删除建议");
+            filter.addActionListener(event -> {
+                pendingOnly = filter.isSelected();
+                render();
+            });
+            progress.add(filter, BorderLayout.SOUTH);
+        }
+        return progress;
     }
 
     private JComponent buildSummaryBanner(
             String summary, boolean noSuggestions, ReviewMode mode) {
         JPanel panel = new JPanel(new BorderLayout(8, 5));
-        panel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(JBColor.border()),
-                JBUI.Borders.empty(10)));
+        MentorUi.accentSurface(panel);
         String title = mode == ReviewMode.NEXT_STEP ? "当前基础与下一步"
                 : noSuggestions && mode == ReviewMode.REVIEW ? "未发现需要优先处理的问题"
                 : mode == ReviewMode.EXPLAIN ? "整体理解" : "本次学习重点";
@@ -501,22 +546,16 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         heading.setFont(heading.getFont().deriveFont(Font.BOLD));
         panel.add(heading, BorderLayout.NORTH);
 
-        JBTextArea text = new JBTextArea(summary == null || summary.isBlank()
+        JBTextArea text = MentorUi.text(summary == null || summary.isBlank()
                 ? (noSuggestions
                         ? "当前可见上下文中没有高优先级建议。"
                         : "导师已完成当前可见上下文的分析。")
                 : summary);
-        text.setEditable(false);
-        text.setLineWrap(true);
-        text.setWrapStyleWord(true);
-        text.setOpaque(false);
-        text.setBorder(JBUI.Borders.empty());
-        text.setFocusable(false);
         panel.add(text, BorderLayout.CENTER);
 
         boolean usedProjectKnowledge = session.getContext() != null
                 && session.getContext().hasProjectKnowledge();
-        JBLabel limitation = new JBLabel(usedProjectKnowledge
+        JBTextArea limitation = MentorUi.text(usedProjectKnowledge
                 ? "基于静态可见上下文和本机项目画像；未编译、运行代码或测试。"
                 : "基于静态可见上下文；未编译、运行代码或测试。");
         limitation.setForeground(JBColor.GRAY);
@@ -641,7 +680,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
             JButton cancel = new JButton("取消生成");
             cancel.addActionListener(event ->
                     ExerciseCoordinator.getInstance(project).cancelCurrent());
-            JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 4));
+            JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, 0, 4));
             actions.add(cancel);
             panel.add(actions, BorderLayout.SOUTH);
             return wrapExercisePanel(panel);
@@ -654,7 +693,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
             JButton retry = new JButton("重试小练习");
             retry.addActionListener(event ->
                     ExerciseCoordinator.getInstance(project).generate());
-            JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 4));
+            JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, 0, 4));
             actions.add(retry);
             panel.add(actions, BorderLayout.SOUTH);
             return wrapExercisePanel(panel);
@@ -664,9 +703,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         if (exercise == null) {
             return wrapExercisePanel(panel);
         }
-        JPanel content = new JPanel();
-        content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
-        content.setOpaque(false);
+        JPanel content = MentorUi.stack();
         JBLabel title = new JBLabel("小练习 · " + exercise.getTitle());
         title.setFont(title.getFont().deriveFont(Font.BOLD));
         content.add(title);
@@ -705,7 +742,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                             + "/" + exercise.getHints().size() + "）");
             nextHint.setToolTipText("先独立尝试，需要时再逐条查看提示");
             nextHint.addActionListener(event -> session.revealNextExerciseHint());
-            JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 6));
+            JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, 0, 6));
             actions.setOpaque(false);
             actions.add(nextHint);
             panel.add(actions, BorderLayout.SOUTH);
@@ -726,7 +763,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         text.setEditable(false);
         text.setLineWrap(!monospace);
         text.setWrapStyleWord(!monospace);
-        text.setFocusable(false);
+
         if (monospace) {
             text.setFont(new Font(Font.MONOSPACED, Font.PLAIN, text.getFont().getSize()));
             text.setRows(Math.max(2, Math.min(8, text.getLineCount())));
@@ -803,7 +840,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         JBLabel msg = new JBLabel("<html>" + escape(message != null ? message : "未知错误") + "</html>");
         msg.setForeground(JBColor.GRAY);
 
-        JBLabel hint = new JBLabel("可以直接重试；若是 Key、端点或模型问题，请先打开设置检查连接。");
+        JBTextArea hint = MentorUi.text("可以直接重试；若是 Key、端点或模型问题，请先打开设置检查连接。");
         hint.setForeground(JBColor.GRAY);
         hint.setFont(hint.getFont().deriveFont(11f));
 
@@ -813,7 +850,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         text.add(msg, BorderLayout.CENTER);
         text.add(hint, BorderLayout.SOUTH);
         box.add(text, BorderLayout.NORTH);
-        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 8));
+        JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, 4, 8));
         JButton retry = new JButton("重试当前操作");
         retry.addActionListener(event -> triggerCurrentModeAction());
         JButton settings = new JButton("打开设置…");

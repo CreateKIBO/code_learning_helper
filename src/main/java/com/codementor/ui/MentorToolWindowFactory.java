@@ -1,11 +1,14 @@
 package com.codementor.ui;
 
+import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.wm.ToolWindow;
 import com.intellij.openapi.wm.ToolWindowFactory;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentFactory;
+import com.intellij.ui.content.ContentManagerEvent;
+import com.intellij.ui.content.ContentManagerListener;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -18,13 +21,40 @@ public class MentorToolWindowFactory implements ToolWindowFactory, DumbAware {
 
     /** Tool Window 的 ID，必须与 plugin.xml 里的 id 一致。 */
     public static final String TOOL_WINDOW_ID = "CodeMentor";
+    private static final String COURSE_TAB_SELECTED = "CodeMentor.CourseTabSelected";
 
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
         MentorToolWindowPanel panel = new MentorToolWindowPanel(project);
-        Content content = ContentFactory.getInstance().createContent(panel, "", false);
+        Content content = ContentFactory.getInstance().createContent(panel, "代码导师", false);
         // 内容销毁（如项目关闭）时触发 panel.dispose()，退订会话监听，防止泄漏
         content.setDisposer(panel);
         toolWindow.getContentManager().addContent(content);
+
+        CourseToolWindowPanel courses = new CourseToolWindowPanel(project);
+        Content courseContent = ContentFactory.getInstance().createContent(courses, "跟课助手", false);
+        courseContent.setDisposer(courses);
+        var manager = toolWindow.getContentManager();
+        manager.addContent(courseContent);
+        var properties = PropertiesComponent.getInstance(project);
+        if (properties.getBoolean(COURSE_TAB_SELECTED)) manager.setSelectedContent(courseContent);
+        manager.addContentManagerListener(new ContentManagerListener() {
+            @Override
+            public void selectionChanged(@NotNull ContentManagerEvent event) {
+                Content selected = manager.getSelectedContent();
+                if (selected == content || selected == courseContent) {
+                    properties.setValue(COURSE_TAB_SELECTED, selected == courseContent, false);
+                }
+            }
+        });
+    }
+
+    public static void selectCodeMentor(ToolWindow window) {
+        for (Content content : window.getContentManager().getContents()) {
+            if (content.getComponent() instanceof MentorToolWindowPanel) {
+                window.getContentManager().setSelectedContent(content);
+                return;
+            }
+        }
     }
 }

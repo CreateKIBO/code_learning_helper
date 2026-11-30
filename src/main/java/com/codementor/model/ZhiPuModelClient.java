@@ -6,12 +6,14 @@ import com.codementor.privacy.MaskedReviewPayload;
 import com.codementor.review.CancellableRequest;
 import com.codementor.review.FollowUpRequest;
 import com.codementor.review.ReviewContext;
+import com.codementor.review.ReviewMode;
 import com.codementor.review.ReviewResult;
 import com.codementor.review.ReviewService;
 import com.codementor.review.Suggestion;
 import com.codementor.review.VerificationRequest;
 import com.codementor.review.VerificationResult;
 import com.codementor.settings.ApiKeyStore;
+import com.codementor.course.CourseTutor;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -24,6 +26,7 @@ import java.time.Duration;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -50,6 +53,16 @@ public final class ZhiPuModelClient implements ReviewService {
     private static final String TEXT_RETRY_INSTRUCTION =
             "上一次响应没有产生符合要求的最终答案。请立即直接回答，"
                     + "不要输出思考过程，并严格遵守上一条消息的格式要求。";
+    /**
+     * 证据校验失败时追加的纠正要求。只重发原请求时模型并不知道 evidence 哪里不合格，
+     * 低温重试往往给出同样的证据；明确指出问题并重申逐字复制，重试才可能得到有据的结果。
+     */
+    private static final String EVIDENCE_CORRECTION =
+            "上一次输出中的 evidence 不是“分析目标”源码中的连续原文，已被拒绝。"
+                    + "本次每条 evidence 都必须逐字复制分析目标源码里连续 "
+                    + EvidenceGroundingValidator.MIN_NORMALIZED_EVIDENCE_CHARS + "~"
+                    + EvidenceGroundingValidator.MAX_NORMALIZED_EVIDENCE_CHARS
+                    + " 个字符，不得改写、省略或拼接，也不得引用所在方法背景、方法签名或诊断摘要。";
     static final Duration MENTOR_REQUEST_TIMEOUT = Duration.ofSeconds(120);
     static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
 
@@ -125,6 +138,31 @@ public final class ZhiPuModelClient implements ReviewService {
         return startWorker(() -> doExercise(config, request, requestId, callback));
     }
 
+    public CancellableRequest tutorCourse(
+            ModelRequestConfig config,
+            CourseTutor.Request request,
+            String requestId,
+            BooleanSupplier stillAllowed,
+            Consumer<CourseTutor.Reply> success,
+            Consumer<String> failure) {
+        return startWorker(() -> executeOperation(requestId, "跟课辅导",
+                new OperationMessages("", "跟课结果格式不正确：", "跟课请求失败：", "跟课请求失败，请重试。"),
+                apiKey -> {
+
+                    String body = buildRequestBody(config, CourseTutor.instructions(request.task()),
+                            request.data(), true, DEFAULT_MAX_TOKENS);
+                    return sendAndParseWithRetry(transport, config, apiKey, body, requestId, "跟课辅导", stillAllowed,
+                            content -> {
+                                try {
+                                    return CourseTutor.parse(request, content);
+                                } catch (RuntimeException invalid) {
+                                    throw new JsonResponseParser.ParseException("请重试以获取可核对的结果");
+                                }
+                            });
+                },
+                success, failure));
+    }
+
     private CancellableRequest startWorker(Runnable task) {
         // 模型请求是长达 120 秒的阻塞 IO；专用有界池避免评审/验证/追问/练习并发时
         // 占满 AppExecutorUtil 共享池，饿死平台上其他短时任务。
@@ -168,17 +206,31 @@ public final class ZhiPuModelClient implements ReviewService {
                             requestBody,
                             requestId,
                             "评审",
-                            content -> EvidenceGroundingValidator.keepGroundedSteps(
-                                    EvidenceGroundingValidator.requireGrounded(
-                                            JsonResponseParser.parseReview(
-                                                    content, context.getReviewMode()),
-                                            payload.modelContext(),
-                                            maskedCode),
+                            content -> groundReview(
+                                    JsonResponseParser.parseReview(
+                                            content, context.getReviewMode()),
                                     payload.modelContext(),
-                                    maskedCode));
+                                    maskedCode,
+                                    context.getReviewMode()));
                 },
                 callback::onSuccess,
                 callback::onFailure);
+    }
+
+    /**
+     * 评审和下一步指导的每条建议都必须有据，否则重试；解释模式只丢弃证据无法核对的要点，
+     * 因为它不进入修改验证流程，丢掉一条仍好过让整次讲解失败。
+     */
+    private static ReviewResult groundReview(
+            ReviewResult result,
+            String sentModelContext,
+            String maskedCode,
+            ReviewMode mode)
+            throws JsonResponseParser.ParseException {
+        ReviewResult grounded = mode == ReviewMode.EXPLAIN
+                ? EvidenceGroundingValidator.keepGroundedPoints(result, sentModelContext, maskedCode)
+                : EvidenceGroundingValidator.requireGrounded(result, sentModelContext, maskedCode);
+        return EvidenceGroundingValidator.keepGroundedSteps(grounded, sentModelContext, maskedCode);
     }
 
     private void doVerification(
@@ -375,20 +427,43 @@ public final class ZhiPuModelClient implements ReviewService {
             throws InterruptedException,
                     ModelHttpTransport.ApiException,
                     JsonResponseParser.ParseException {
+        return sendAndParseWithRetry(transport, config, apiKey, requestBody,
+                requestId, operation, () -> true, parser);
+    }
+
+    private static <T> T sendAndParseWithRetry(
+            ModelHttpTransport transport,
+            ModelRequestConfig config,
+            String apiKey,
+            String requestBody,
+            String requestId,
+            String operation,
+            BooleanSupplier stillAllowed,
+            StructuredParser<T> parser)
+            throws InterruptedException,
+                    ModelHttpTransport.ApiException,
+                    JsonResponseParser.ParseException {
         String attemptBody = requestBody;
         for (int attempt = 1; attempt <= 2; attempt++) {
+            if (!stillAllowed.getAsBoolean()) {
+                throw new ModelHttpTransport.ApiException("代码、模型设置或发送授权已变化，请重试。");
+            }
             try {
                 return parser.parse(transport.send(config, apiKey, attemptBody));
             } catch (ModelHttpTransport.EmptyContentException e) {
                 LOG.warn("[" + shortId(requestId) + "] " + operation
-                        + " 未收到最终答案（第 " + attempt + " 次）");
+                        + " 未收到最终答案（第 " + attempt + " 次）：" + e.getMessage());
                 if (attempt == 2) throw e;
+                attemptBody = buildProtocolRetryBody(requestBody);
             } catch (JsonResponseParser.ParseException e) {
+                // 解析器的消息是固定文案、不含模型原文，可以安全写入日志并说明失败的具体原因。
                 LOG.warn("[" + shortId(requestId) + "] " + operation
-                        + " 响应格式校验失败（第 " + attempt + " 次）");
+                        + " 响应格式校验失败（第 " + attempt + " 次）：" + e.getMessage());
                 if (attempt == 2) throw e;
+                attemptBody = buildProtocolRetryBody(
+                        requestBody,
+                        e instanceof EvidenceGroundingValidator.GroundingException);
             }
-            attemptBody = buildProtocolRetryBody(requestBody);
         }
         throw new IllegalStateException("unreachable retry state");
     }
@@ -464,13 +539,19 @@ public final class ZhiPuModelClient implements ReviewService {
 
     /** Changes the second attempt so providers with occasional empty JSON output do not replay it. */
     static String buildProtocolRetryBody(String requestBody) {
+        return buildProtocolRetryBody(requestBody, false);
+    }
+
+    /** @param evidenceRejected 上一次失败是否因为 evidence 不在分析目标源码中。 */
+    static String buildProtocolRetryBody(String requestBody, boolean evidenceRejected) {
         JsonObject body = JsonParser.parseString(requestBody).getAsJsonObject();
         JsonArray messages = body.getAsJsonArray("messages");
         JsonObject lastUserMessage = messages.get(messages.size() - 1).getAsJsonObject();
         String originalPrompt = lastUserMessage.get("content").getAsString();
-        String retryInstruction = body.has("response_format")
+        String retryInstruction = (body.has("response_format")
                 ? STRUCTURED_RETRY_INSTRUCTION
-                : TEXT_RETRY_INSTRUCTION;
+                : TEXT_RETRY_INSTRUCTION)
+                + (evidenceRejected ? EVIDENCE_CORRECTION : "");
         lastUserMessage.addProperty("content", originalPrompt + "\n\n" + retryInstruction);
         body.addProperty("temperature", TEMPERATURE_RETRY);
         return GSON.toJson(body);

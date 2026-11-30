@@ -30,6 +30,10 @@ public final class CodeMentorService implements Disposable {
         return reviewService;
     }
 
+    public ZhiPuModelClient getCourseModelClient() {
+        return reviewService;
+    }
+
     /** 获取本地假服务；不会因真实模型失败而自动切换，避免掩盖配置问题。 */
     public ReviewService getFakeService() {
         return new FakeReviewService();
