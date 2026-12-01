@@ -31,6 +31,10 @@ public final class CourseLibrary implements PersistentStateComponent<CourseLibra
     }
 
     public Course addOrRefresh(Course imported) {
+        return addOrRefresh(state, imported);
+    }
+
+    static Course addOrRefresh(LibraryState state, Course imported) {
         for (int i = 0; i < state.courses.size(); i++) {
             Course existing = state.courses.get(i);
             if (!existing.id.equals(imported.id)) continue;
@@ -51,11 +55,29 @@ public final class CourseLibrary implements PersistentStateComponent<CourseLibra
             merged.addAll(byId.values());
             imported.lessons = merged;
             imported.activeLesson = existing.activeLesson;
+            if (existing.customTitle) {
+                imported.title = existing.title;
+                imported.customTitle = true;
+            }
             state.courses.set(i, imported);
             return imported;
         }
         state.courses.add(imported);
         return imported;
+    }
+
+    /** Practice and conversation live in the originating workspace. */
+    public Lesson projectRecord(String courseId, Lesson shared) {
+        Course course = state.courses.stream().filter(c -> c.id.equals(courseId)).findFirst().orElse(null);
+        if (course == null) {
+            course = new Course();
+            course.id = courseId;
+            state.courses.add(course);
+        }
+        for (Lesson item : course.lessons) if (item.id().equals(shared.id())) return item;
+        Lesson item = new Lesson(shared.video, 0, shared.part, "");
+        course.lessons.add(item);
+        return item;
     }
 
     public static class LibraryState {
@@ -67,6 +89,7 @@ public final class CourseLibrary implements PersistentStateComponent<CourseLibra
         public String id = "";
         public String title = "";
         public String activeLesson = "";
+        public boolean customTitle;
         public List<Lesson> lessons = new ArrayList<>();
 
         @Override
@@ -82,6 +105,9 @@ public final class CourseLibrary implements PersistentStateComponent<CourseLibra
         public boolean watched;
         public String subtitles = "";
         public String notes = "";
+        public String notesSource = "";
+        public Map<String, String> otherNotes = new LinkedHashMap<>();
+        public long materialRevision;
         public String practicePath = "";
         public String practiceTarget = "";
         public String practiceName = "";

@@ -32,6 +32,7 @@
     <!-- ============ 扩展点注册 ============ -->
     <extensions defaultExtensionNs="com.intellij">
         <!-- 教练侧栏 Tool Window -->
+        <postStartupActivity implementation="com.codementor.course.MigrateCourseLibraryActivity"/>
         <toolWindow id="CodeMentor"
                     anchor="right"
                     icon="AllIcons.Toolwindows.ToolWindowProject"
