@@ -6,6 +6,7 @@ import com.codementor.course.CourseData.CourseView;
 import com.codementor.course.CourseData.LessonView;
 import com.codementor.course.CourseLibraryCore;
 import com.codementor.course.LessonContent;
+import com.codementor.course.LocalCourseSource;
 import com.codementor.course.SharedCourseLibrary;
 import com.codementor.privacy.OutboundRequestGuard;
 import com.intellij.ide.BrowserUtil;
@@ -34,8 +35,12 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.awt.Color;
+import java.awt.Desktop;
+import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.util.HashMap;
 import java.util.List;
@@ -79,6 +84,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     private CourseView course;
     private PlayerPreferences.Snapshot preferences;
     private CoursePlayerHost.OpenRequest lastRequest;
+    private @Nullable Path activeLocalFile;
     private String message = "";
     private long flushTokens;
     private WeakReference<Project> lastProject = new WeakReference<>(null);
@@ -187,15 +193,34 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         }
         course = view;
         int index = view.indexOf(lessonId);
+        boolean isLocal = lesson.isLocal();
         URI watch;
         URI embed;
+        Path localVideoFile = null;
         try {
-            watch = BilibiliCourseSource.watchUrl(lesson.video(), lesson.part(), Math.max(0, seconds));
-            embed = BilibiliCourseSource.playerUrl(lesson.video(), lesson.part(), lesson.cid(), Math.max(0, seconds));
-        } catch (IllegalArgumentException invalid) {
-            setMessage(invalid.getMessage());
+            if (isLocal) {
+                localVideoFile = Path.of(lesson.localPath());
+                if (!Files.isRegularFile(localVideoFile)) {
+                    if (!sameLesson) tracker.end();
+                    setMessage("找不到本地视频文件（可能已移动或删除）：" + localVideoFile.getFileName());
+                    return;
+                }
+                Path subtitleFile = resolveLocalSubtitle(lesson, localVideoFile);
+                watch = sameLesson && lastRequest != null && lastRequest.local()
+                        ? lastRequest.watchUrl()
+                        : LocalMediaServer.getInstance().register(localVideoFile, subtitleFile, bridgeName,
+                        generation, lesson.video(), lesson.part(), Math.max(0, seconds));
+                embed = watch;
+            } else {
+                watch = BilibiliCourseSource.watchUrl(lesson.video(), lesson.part(), Math.max(0, seconds));
+                embed = BilibiliCourseSource.playerUrl(lesson.video(), lesson.part(), lesson.cid(), Math.max(0, seconds));
+            }
+        } catch (IllegalArgumentException | IOException invalid) {
+            if (!sameLesson) tracker.end();
+            setMessage(invalid.getMessage() == null ? "无法打开本集视频。" : invalid.getMessage());
             return;
         }
+        activeLocalFile = localVideoFile;
         if (host == null) {
             nextHostIndex = 0;
             host = nextAvailableHost();
@@ -203,12 +228,13 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         CoursePlayerHost active = host;
         if (active == null) {
             tracker.end();
+            activeLocalFile = null;
             setMessage("没有可用的课程播放器。");
             return;
         }
         lastRequest = new CoursePlayerHost.OpenRequest(generation, courseId, lessonId, view.title(), lesson.title(),
                 lesson.video(), lesson.part(), lesson.cid(), keepPosition ? -1 : Math.max(0, seconds), watch, embed,
-                index > 0, index >= 0 && index + 1 < view.lessons().size(), sameLesson, preferences, theme());
+                index > 0, index >= 0 && index + 1 < view.lessons().size(), sameLesson, preferences, theme(), isLocal);
         message = mode == PlaybackTracker.Mode.EVIDENCE ? "正在回看课程依据，不改变续学位置。" : "";
         if (!active.supportsMediaControl()) message = "已在" + active.name() + "打开本集；进度请用「记时间点」保存。";
         openHost(active, lastRequest);
@@ -258,10 +284,22 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         CoursePlayerHost closing = host;
         host = null;
         lastRequest = null;
+        activeLocalFile = null;
         closing.close();
         flushWaiters.values().forEach(future -> future.complete(null));
         flushWaiters.clear();
         fire();
+    }
+
+    /** Reloads the current local video in place (keeping position) after a subtitle file is updated. */
+    public void reloadLocalIfPlaying(String courseId, String lessonId) {
+        PlaybackTracker.Target target = tracker.target();
+        if (host == null || target == null || lastRequest == null || !lastRequest.local()) return;
+        if (!target.courseId().equals(courseId) || !target.lessonId().equals(lessonId)) return;
+        int currentSec = Math.max(0, tracker.latestSeconds() >= 0 ? tracker.latestSeconds() : target.startSeconds());
+        lastRequest = null;
+        tracker.end();
+        play(null, courseId, lessonId, currentSec, target.mode());
     }
 
     /**
@@ -351,8 +389,44 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     public void openInBrowser() {
         PlaybackTracker.Target target = tracker.target();
         if (target == null) return;
+        if (activeLocalFile != null) {
+            openLocalPath(activeLocalFile, "无法使用系统默认播放器打开本地视频。");
+            return;
+        }
         int seconds = Math.max(tracker.latestSeconds(), target.startSeconds());
         BrowserUtil.browse(BilibiliCourseSource.watchUrl(target.video(), target.part(), Math.max(0, seconds)));
+    }
+
+    @Override
+    public void openLocalFolder() {
+        if (activeLocalFile == null) return;
+        Path parent = activeLocalFile.getParent();
+        if (parent != null) openLocalPath(parent, "无法打开本地视频所在文件夹。");
+    }
+
+    private void openLocalPath(Path path, String failureMessage) {
+        if (!Files.exists(path)) {
+            setMessage("目标文件或文件夹不存在。");
+            return;
+        }
+        try {
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                Desktop.getDesktop().open(path.toFile());
+            } else {
+                BrowserUtil.browse(path.toUri());
+            }
+        } catch (IOException | UnsupportedOperationException error) {
+            LOG.warn("Unable to open local path " + path, error);
+            setMessage(failureMessage);
+        }
+    }
+
+    private static @Nullable Path resolveLocalSubtitle(LessonView lesson, Path videoFile) {
+        if (lesson.subtitlePath() != null && !lesson.subtitlePath().isBlank()) {
+            Path explicit = Path.of(lesson.subtitlePath());
+            if (Files.isRegularFile(explicit)) return explicit;
+        }
+        return LocalCourseSource.findSiblingSubtitle(videoFile);
     }
 
     @Override
@@ -368,6 +442,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         tracker.end();
         host = null;
         lastRequest = null;
+        activeLocalFile = null;
         flushWaiters.values().forEach(future -> future.complete(null));
         flushWaiters.clear();
         fire();
@@ -382,6 +457,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         CoursePlayerHost.OpenRequest replay = lastRequest;
         if (replay == null) {
             tracker.end();
+            activeLocalFile = null;
             fire();
             return;
         }
@@ -389,6 +465,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         if (host == null) {
             tracker.end();
             lastRequest = null;
+            activeLocalFile = null;
             setMessage("课程视频打开失败，请稍后重试。");
             return;
         }
@@ -396,7 +473,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         lastRequest = new CoursePlayerHost.OpenRequest(replay.generation(), replay.courseId(), replay.lessonId(),
                 replay.courseTitle(), replay.lessonTitle(), replay.video(), replay.part(), replay.cid(),
                 Math.max(0, replay.seconds()), replay.watchUrl(), replay.embedUrl(), replay.hasPrevious(), replay.hasNext(),
-                false, replay.preferences(), replay.theme());
+                false, replay.preferences(), replay.theme(), replay.local());
         openHost(host, lastRequest);
         fire();
     }

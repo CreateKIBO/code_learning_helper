@@ -13,6 +13,8 @@ import com.codementor.course.CoursePracticeTarget.Capture;
 import com.codementor.course.CourseTutor;
 import com.codementor.course.CourseTutor.Task;
 import com.codementor.course.LessonContent;
+import com.codementor.course.LocalCourseSource;
+import com.codementor.course.LocalSubtitleParser;
 import com.codementor.course.ProjectCourseState;
 import com.codementor.course.ProjectCourseState.ExerciseView;
 import com.codementor.course.SharedCourseLibrary;
@@ -28,6 +30,8 @@ import com.codementor.settings.CodeMentorSettings;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.fileChooser.FileChooser;
+import com.intellij.openapi.fileChooser.FileChooserDescriptor;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.fileEditor.OpenFileDescriptor;
 import com.intellij.openapi.project.Project;
@@ -35,6 +39,8 @@ import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.InputValidator;
 import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
@@ -65,6 +71,9 @@ import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -359,6 +368,9 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                     + "本项目已检查 " + exercises.assessedCount(courseId) + " 集"
                     + (lesson.seconds() > 0 ? "   ·   " + formatPosition(lesson.seconds()) : ""));
             watch.setText(lesson.watched() ? "取消已看" : "标记已看");
+            subtitle.setText(lesson.isLocal() ? "导入字幕" : "读取字幕");
+            subtitle.setToolTipText(lesson.isLocal()
+                    ? "选择本地 .srt 或 .vtt 字幕文件导入本集" : "尝试读取本集 B 站公开字幕");
             openPractice.setToolTipText(exercise.practicePath() + " " + exercise.practiceName());
             if (content == null) {
                 conversation.setText("正在读取本集材料…");
@@ -484,6 +496,17 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     // ------------------------------------------------------------------ catalogue commands
 
     private void importCourse() {
+        JPopupMenu menu = new JPopupMenu();
+        menu.add("从 B 站链接添加 / 刷新…").addActionListener(event -> importBilibiliCourse());
+        menu.add("导入本地视频或文件夹…").addActionListener(event -> importLocalCourse());
+        if (course != null && course.isLocal() && !course.sourceRoot().isBlank()) {
+            menu.addSeparator();
+            menu.add("刷新当前本地文件夹").addActionListener(event -> refreshLocalCourse());
+        }
+        menu.show(add, 0, add.getHeight());
+    }
+
+    private void importBilibiliCourse() {
         String link = Messages.showInputDialog(project, "粘贴 B 站视频、分 P 或合集链接。", "添加或刷新课程", null);
         if (link == null || link.isBlank()) return;
         runIo("正在读取课程目录…", () -> source.load(link), imported -> {
@@ -498,6 +521,104 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             rebuildCourses(refreshed.id());
             setStatus("已保存 " + refreshed.lessons().size() + " 集课程目录，所有项目都能看到。");
         });
+    }
+
+    private void importLocalCourse() {
+        FileChooserDescriptor descriptor = new FileChooserDescriptor(true, true, false, false, false, true)
+                .withTitle("选择本地视频或课程文件夹")
+                .withDescription("可一次选中多个视频文件，或直接选择一个/多个课程文件夹（支持 mp4 / webm / mkv / mov / m4v / avi / flv）。")
+                .withFileFilter(file -> file.isDirectory() || isSupportedLocalVideo(file));
+        VirtualFile[] chosen = FileChooser.chooseFiles(descriptor, project, null);
+        if (chosen.length == 0) return;
+        List<Path> paths = new ArrayList<>(chosen.length);
+        for (VirtualFile file : chosen) {
+            try {
+                paths.add(file.toNioPath());
+            } catch (UnsupportedOperationException ignored) {
+                // Skip non-local virtual files.
+            }
+        }
+        if (paths.isEmpty()) {
+            setStatus("所选条目不是本地文件或文件夹。");
+            return;
+        }
+        runIo("正在扫描本地视频…", () -> LocalCourseSource.scan(paths, true), scan -> {
+            LocalCourseImportDialog dialog = new LocalCourseImportDialog(project, paths, scan);
+            if (!dialog.showAndGet()) return;
+            LocalCourseImportDialog.Result confirmed = dialog.result();
+            CourseView saved;
+            try {
+                saved = library.importCourse(LocalCourseSource.buildCourse(
+                        confirmed.title(), confirmed.sourceRoot(), confirmed.recursive(), confirmed.selected()));
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                setStatus(error.getMessage());
+                return;
+            }
+            courseId = "";
+            rebuildCourses(saved.id());
+            if (confirmed.importSubtitles()) {
+                importDiscoveredSubtitles(saved.id(), confirmed.selected(),
+                        "已保存 " + saved.lessons().size() + " 集本地课程");
+            } else {
+                setStatus("已保存 " + saved.lessons().size() + " 集本地课程，所有项目都能看到。");
+            }
+        });
+    }
+
+    private void refreshLocalCourse() {
+        if (course == null || course.sourceRoot().isBlank()) return;
+        Path root = Path.of(course.sourceRoot());
+        if (!Files.isDirectory(root)) {
+            setStatus("原课程文件夹不存在或已移动：" + course.sourceRoot());
+            return;
+        }
+        String currentTitle = course.title();
+        boolean recursive = course.recursive();
+        runIo("正在刷新本地课程文件夹…", () -> LocalCourseSource.scan(List.of(root), recursive), scan -> {
+            CourseView refreshed;
+            try {
+                refreshed = library.importCourse(LocalCourseSource.buildCourse(
+                        currentTitle, scan.sourceRoot(), recursive, scan.lessons()));
+            } catch (IllegalArgumentException | IllegalStateException error) {
+                setStatus(error.getMessage());
+                return;
+            }
+            rebuildCourses(refreshed.id());
+            importDiscoveredSubtitles(refreshed.id(), scan.lessons(),
+                    "已刷新 " + refreshed.lessons().size() + " 集本地课程");
+        });
+    }
+
+    private void importDiscoveredSubtitles(String targetCourseId, List<LocalCourseSource.ScannedLesson> lessonsToScan,
+                                           String baseMessage) {
+        List<LocalCourseSource.ScannedLesson> withSubs = lessonsToScan.stream()
+                .filter(item -> item.subtitlePath() != null).toList();
+        if (withSubs.isEmpty()) {
+            setStatus(baseMessage + "，所有项目都能看到。");
+            return;
+        }
+        AppExecutorUtil.getAppExecutorService().submit(() -> {
+            int imported = 0;
+            for (LocalCourseSource.ScannedLesson item : withSubs) {
+                try {
+                    String transcript = LocalSubtitleParser.toTranscript(item.subtitlePath());
+                    library.updateSubtitles(targetCourseId, item.lessonId(), transcript);
+                    imported++;
+                } catch (IOException | IllegalArgumentException | IllegalStateException ignored) {
+                    // Skip unreadable individual subtitle files without blocking course import.
+                }
+            }
+            int count = imported;
+            later(() -> setStatus(baseMessage + (count > 0 ? "，自动导入 " + count + " 个字幕。" : "，所有项目都能看到。")));
+        });
+    }
+
+    private static boolean isSupportedLocalVideo(VirtualFile file) {
+        try {
+            return LocalCourseSource.isVideoFile(file.toNioPath());
+        } catch (UnsupportedOperationException ignored) {
+            return false;
+        }
     }
 
     private void manageCourses() {
@@ -624,7 +745,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     /** Manual catalogues can lack a part ID that the embeddable fallback player needs; resolve it first. */
     private void startPlayback(LessonView target, Runnable start) {
-        if (target.cid() > 0) {
+        if (target.isLocal() || target.cid() > 0) {
             start.run();
             return;
         }
@@ -793,9 +914,54 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         if (lesson == null) return;
         String id = courseId;
         LessonView target = lesson;
+        if (target.isLocal()) {
+            importLocalSubtitleFile(id, target);
+            return;
+        }
         runIo("正在尝试读取本集字幕…", () -> source.subtitles(target.video(), target.part(), target.cid()), imported ->
                 library.updateSubtitles(id, target.id(), imported).whenComplete((accepted, error) -> later(() ->
                         setStatus(error == null ? "已保存本集字幕，所有项目共享。" : "字幕未能保存，请重试。"))));
+    }
+
+    private void importLocalSubtitleFile(String id, LessonView target) {
+        FileChooserDescriptor descriptor = new FileChooserDescriptor(true, false, false, false, false, false)
+                .withTitle("选择本集字幕文件")
+                .withDescription("支持 .srt 和 .vtt 字幕文件（自动兼容 UTF-8 与 GBK/GB18030 中文编码）。")
+                .withFileFilter(file -> {
+                    try {
+                        return LocalSubtitleParser.isSubtitleFile(file.toNioPath());
+                    } catch (UnsupportedOperationException ignored) {
+                        return false;
+                    }
+                });
+        VirtualFile startDir = null;
+        if (!target.localPath().isBlank()) {
+            Path parent = Path.of(target.localPath()).getParent();
+            if (parent != null) startDir = LocalFileSystem.getInstance().findFileByNioFile(parent);
+        }
+        VirtualFile chosen = FileChooser.chooseFile(descriptor, project, startDir);
+        if (chosen == null) return;
+        Path subtitlePath;
+        try {
+            subtitlePath = chosen.toNioPath().toAbsolutePath().normalize();
+        } catch (UnsupportedOperationException invalid) {
+            setStatus("所选字幕不是本地文件。");
+            return;
+        }
+        runIo("正在解析本地字幕…", () -> LocalSubtitleParser.toTranscript(subtitlePath), imported ->
+                library.updateSubtitles(id, target.id(), imported).whenComplete((accepted, error) -> later(() -> {
+                    if (error != null) {
+                        setStatus("字幕未能保存，请重试。");
+                        return;
+                    }
+                    try {
+                        library.setSubtitlePath(id, target.id(), subtitlePath.toString());
+                    } catch (IllegalStateException ignored) {
+                        // Course was removed concurrently.
+                    }
+                    player.reloadLocalIfPlaying(id, target.id());
+                    setStatus("已导入本集本地字幕，所有项目共享。");
+                })));
     }
 
     // ------------------------------------------------------------------ practice (project-local)

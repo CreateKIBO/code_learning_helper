@@ -41,6 +41,9 @@ public final class CourseData {
         /** True while the resume point came only from a pre-1.6 workspace and has no newer playback. */
         public boolean resumeFromLegacy;
         public String resumeOrigin = "";
+        /** Optional root folder for folder-imported local courses, used by refresh. */
+        public String sourceRoot = "";
+        public boolean recursive = true;
         public List<Lesson> lessons = new ArrayList<>();
 
         public Course() {}
@@ -55,6 +58,7 @@ public final class CourseData {
             if (aliases == null) aliases = new ArrayList<>();
             if (resumeLesson == null) resumeLesson = "";
             if (resumeOrigin == null) resumeOrigin = "";
+            if (sourceRoot == null) sourceRoot = "";
             if (lessons == null) lessons = new ArrayList<>();
             lessons.removeIf(lesson -> lesson == null || lesson.video == null);
             lessons.forEach(Lesson::normalize);
@@ -77,6 +81,10 @@ public final class CourseData {
         public int seconds;
         public boolean watched;
         public String materialHash = "";
+        /** Local absolute video file path for local-video lessons; empty for Bilibili lessons. */
+        public String localPath = "";
+        /** Optional sibling or manually imported local subtitle file path (.srt / .vtt). */
+        public String subtitlePath = "";
 
         public Lesson() {}
 
@@ -87,11 +95,22 @@ public final class CourseData {
             this.title = title;
         }
 
+        public static Lesson local(String video, int part, String title, String localPath, String subtitlePath) {
+            Lesson lesson = new Lesson(video, 0, part, title);
+            lesson.localPath = localPath == null ? "" : localPath;
+            lesson.subtitlePath = subtitlePath == null ? "" : subtitlePath;
+            return lesson;
+        }
+
         public String id() { return CourseIds.lessonId(video, part); }
+
+        public boolean isLocal() { return localPath != null && !localPath.isBlank(); }
 
         void normalize() {
             if (title == null) title = "";
             if (materialHash == null) materialHash = "";
+            if (localPath == null) localPath = "";
+            if (subtitlePath == null) subtitlePath = "";
             if (part < 1) part = 1;
             if (seconds < 0) seconds = 0;
         }
@@ -143,17 +162,33 @@ public final class CourseData {
     // ---- Immutable views handed to UI code ----
 
     public record LessonView(String id, String video, long cid, int part, String title, int seconds,
-                             boolean watched, String materialHash) {
+                             boolean watched, String materialHash, String localPath, String subtitlePath) {
+        public LessonView(String id, String video, long cid, int part, String title, int seconds,
+                          boolean watched, String materialHash) {
+            this(id, video, cid, part, title, seconds, watched, materialHash, "", "");
+        }
+
+        public boolean isLocal() { return localPath != null && !localPath.isBlank(); }
+
         static LessonView of(Lesson lesson) {
             return new LessonView(lesson.id(), lesson.video, lesson.cid, lesson.part, lesson.title,
-                    lesson.seconds, lesson.watched, lesson.materialHash);
+                    lesson.seconds, lesson.watched, lesson.materialHash, lesson.localPath, lesson.subtitlePath);
         }
     }
 
-    public record CourseView(String id, String title, String resumeLessonId, List<LessonView> lessons) {
+    public record CourseView(String id, String title, String resumeLessonId, List<LessonView> lessons,
+                             String sourceRoot, boolean recursive) {
+        public CourseView(String id, String title, String resumeLessonId, List<LessonView> lessons) {
+            this(id, title, resumeLessonId, lessons, "", true);
+        }
+
+        public boolean isLocal() {
+            return CourseIds.isLocalCourse(id) || lessons.stream().anyMatch(LessonView::isLocal);
+        }
+
         static CourseView of(Course course) {
             return new CourseView(course.id, course.title, course.resumeLesson,
-                    course.lessons.stream().map(LessonView::of).toList());
+                    course.lessons.stream().map(LessonView::of).toList(), course.sourceRoot, course.recursive);
         }
 
         public LessonView lesson(String lessonId) {

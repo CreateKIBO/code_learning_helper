@@ -61,7 +61,8 @@ final class JcefPlayerHost implements CoursePlayerHost {
         if (request.seekInPlace() && browser != null) return;
         try {
             if (frame == null) create();
-            browser.loadHTML(playerDocument(request.embedUrl()));
+            if (request.local()) browser.loadURL(request.watchUrl().toASCIIString());
+            else browser.loadHTML(playerDocument(request.embedUrl()));
             frame.setTitle("CodeMentor 课程播放器 - " + request.lessonTitle());
             if (!frame.isVisible()) frame.setVisible(true);
         } catch (RuntimeException | LinkageError error) {

@@ -15,12 +15,29 @@ import java.util.regex.Pattern;
  */
 public final class CourseIds {
     public static final Pattern VIDEO = Pattern.compile("BV[a-zA-Z0-9]{10}");
+    public static final Pattern LOCAL_VIDEO = Pattern.compile("local:[a-f0-9]{12,32}");
     private static final Pattern STORAGE_KEY = Pattern.compile("[a-f0-9]{32}");
 
     private CourseIds() {}
 
     public static String lessonId(String video, int part) {
         return video + ":" + part;
+    }
+
+    public static String localCourseId(String seed) {
+        return "local:" + digest("local-course\u0000" + seed);
+    }
+
+    public static String localVideoId(String seed) {
+        return "local:" + digest("local-video\u0000" + seed).substring(0, 16);
+    }
+
+    public static boolean isLocalCourse(String courseId) {
+        return courseId != null && courseId.startsWith("local:");
+    }
+
+    public static boolean isLocalVideo(String video) {
+        return video != null && LOCAL_VIDEO.matcher(video).matches();
     }
 
     /** Directory name for a course. Stable for the lifetime of the ID and safe on every file system. */

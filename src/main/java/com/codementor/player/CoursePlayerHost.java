@@ -17,7 +17,15 @@ interface CoursePlayerHost {
     record OpenRequest(long generation, String courseId, String lessonId, String courseTitle, String lessonTitle,
                        String video, int part, long cid, int seconds, URI watchUrl, URI embedUrl,
                        boolean hasPrevious, boolean hasNext, boolean seekInPlace,
-                       PlayerPreferences.Snapshot preferences, Theme theme) {}
+                       PlayerPreferences.Snapshot preferences, Theme theme, boolean local) {
+        OpenRequest(long generation, String courseId, String lessonId, String courseTitle, String lessonTitle,
+                    String video, int part, long cid, int seconds, URI watchUrl, URI embedUrl,
+                    boolean hasPrevious, boolean hasNext, boolean seekInPlace,
+                    PlayerPreferences.Snapshot preferences, Theme theme) {
+            this(generation, courseId, lessonId, courseTitle, lessonTitle, video, part, cid, seconds, watchUrl, embedUrl,
+                    hasPrevious, hasNext, seekInPlace, preferences, theme, false);
+        }
+    }
 
     interface Callbacks {
         void sample(long generation, String kind, double seconds, String video, int part);
@@ -27,6 +35,8 @@ interface CoursePlayerHost {
         void navigate(int delta);
 
         void openInBrowser();
+
+        default void openLocalFolder() {}
 
         void preferencesChanged(PlayerPreferences.Snapshot preferences);
 

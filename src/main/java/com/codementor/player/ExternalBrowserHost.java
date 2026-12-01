@@ -21,7 +21,11 @@ final class ExternalBrowserHost implements CoursePlayerHost {
 
     @Override
     public void open(OpenRequest request) {
-        if (request.seconds() >= 0) BrowserUtil.browse(request.watchUrl());
+        if (request.local()) {
+            callbacks.openInBrowser();
+        } else if (request.seconds() >= 0) {
+            BrowserUtil.browse(request.watchUrl());
+        }
         // Nothing stays open inside the IDE.
         ApplicationManager.getApplication().invokeLater(() -> callbacks.closed(this), ModalityState.any());
     }

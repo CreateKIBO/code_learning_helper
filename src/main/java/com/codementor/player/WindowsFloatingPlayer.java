@@ -351,7 +351,12 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
             pinToggle.setToolTipText("当前：" + preferences.pin().label + "（点击快速开关）");
         }
         if (cleanToggle != null && !cleanToggle.isDisposed()) {
-            cleanToggle.setSelection(preferences.cleanMode());
+            boolean local = request != null && request.local();
+            cleanToggle.setEnabled(!local);
+            cleanToggle.setSelection(local || preferences.cleanMode());
+            cleanToggle.setToolTipText(local
+                    ? "本地视频默认纯净播放"
+                    : "切换纯净视频 / 完整页面（登录或查看弹幕可关闭）");
         }
         if (notesToggle != null && !notesToggle.isDisposed()) {
             notesToggle.setSelection(sash != null && sash.getMaximizedControl() == null);
@@ -415,14 +420,22 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         translucent.setText("失去焦点时半透明");
         translucent.setSelection(preferences.translucent());
         translucent.addListener(SWT.Selection, event -> setTranslucent(translucent.getSelection()));
-        MenuItem cleanItem = new MenuItem(menu, SWT.CHECK);
-        cleanItem.setText("简洁模式（关闭为完整页面）");
-        cleanItem.setSelection(preferences.cleanMode());
-        cleanItem.addListener(SWT.Selection, event -> setCleanMode(cleanItem.getSelection()));
+        boolean local = request != null && request.local();
+        if (!local) {
+            MenuItem cleanItem = new MenuItem(menu, SWT.CHECK);
+            cleanItem.setText("简洁模式（关闭为完整页面）");
+            cleanItem.setSelection(preferences.cleanMode());
+            cleanItem.addListener(SWT.Selection, event -> setCleanMode(cleanItem.getSelection()));
+        }
         new MenuItem(menu, SWT.SEPARATOR);
         MenuItem open = new MenuItem(menu, SWT.PUSH);
-        open.setText("在系统浏览器打开");
+        open.setText(local ? "用系统默认播放器打开" : "在系统浏览器打开");
         open.addListener(SWT.Selection, event -> edt(callbacks::openInBrowser));
+        if (local) {
+            MenuItem reveal = new MenuItem(menu, SWT.PUSH);
+            reveal.setText("打开视频所在文件夹");
+            reveal.addListener(SWT.Selection, event -> edt(callbacks::openLocalFolder));
+        }
     }
 
     private void installBrowser() {
@@ -436,6 +449,12 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         };
         browser.addLocationListener(LocationListener.changingAdapter(event -> {
             if (!event.top || request == null) return;
+            if (request.local()) {
+                if (!PlayerNavigationPolicy.isLocalPlayerUrl(event.location, request.watchUrl())) {
+                    event.doit = false;
+                }
+                return;
+            }
             switch (PlayerNavigationPolicy.mainFrame(request.video(), event.location)) {
                 case ALLOW -> { }
                 case DENY -> event.doit = false;
@@ -509,7 +528,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     }
 
     private void injectPageScripts() {
-        if (!ready() || request == null) return;
+        if (!ready() || request == null || request.local()) return;
         String url = browser.getUrl();
         PlayerNavigationPolicy.WatchPage page = url == null ? null : PlayerNavigationPolicy.watchPage(url);
         if (page == null || !page.video().equals(request.video())) return;
@@ -548,6 +567,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
 
     private void apply(OpenRequest next) {
         request = next;
+        syncToolbarToggles();
         title.setText(next.lessonTitle());
         title.setToolTipText(next.courseTitle() + " · " + next.lessonTitle());
         shell.setText(next.lessonTitle() + " - CodeMentor 课程播放器");

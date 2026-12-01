@@ -270,12 +270,18 @@ public final class CourseLibraryCore {
             } else {
                 if (!lesson.title.isBlank()) previous.title = lesson.title;
                 if (lesson.cid > 0) previous.cid = lesson.cid;
+                if (!lesson.localPath.isBlank()) previous.localPath = lesson.localPath;
+                if (!lesson.subtitlePath.isBlank()) previous.subtitlePath = lesson.subtitlePath;
                 merged.add(previous);
             }
         }
         // A removed or unavailable video can still have useful local learning records.
         merged.addAll(byId.values());
         existing.lessons = merged;
+        if (!imported.sourceRoot.isBlank()) {
+            existing.sourceRoot = imported.sourceRoot;
+            existing.recursive = imported.recursive;
+        }
         if (!existing.customTitle && !imported.title.isBlank()) existing.title = imported.title;
         if (existing.resumeLesson.isBlank() && !imported.resumeLesson.isBlank()) existing.resumeLesson = imported.resumeLesson;
     }
@@ -357,6 +363,16 @@ public final class CourseLibraryCore {
             Lesson lesson = course.lesson(lessonId);
             if (lesson == null || lesson.cid == cid) return false;
             lesson.cid = cid;
+            return true;
+        });
+    }
+
+    public void setSubtitlePath(String courseId, String lessonId, String subtitlePath) {
+        String clean = subtitlePath == null ? "" : subtitlePath.strip();
+        mutateCatalog(courseId, course -> {
+            Lesson lesson = course.lesson(lessonId);
+            if (lesson == null || clean.equals(lesson.subtitlePath)) return false;
+            lesson.subtitlePath = clean;
             return true;
         });
     }
