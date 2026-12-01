@@ -221,6 +221,15 @@ class PlayerLogicTest {
         assertTrue(remove.contains("removeAttribute"));
         assertFalse(remove.contains("location"), "full page mode does not reload");
         for (String container : BilibiliPageScripts.CONTAINERS) assertTrue(apply.contains("'" + container + "'"));
+        assertTrue(apply.contains("dispatchEvent(new Event('resize'))"), "triggers player relayout after clean mode");
+        assertTrue(remove.contains("dispatchEvent(new Event('resize'))"), "restores player layout when leaving clean mode");
+        assertTrue(BilibiliPageScripts.notifyResize().contains("dispatchEvent(new Event('resize'))"));
+        assertTrue(BilibiliPageScripts.CLEAN_CSS.contains(".bpx-player-sending-bar"), "hides danmaku input bar in clean mode");
+        assertTrue(BilibiliPageScripts.CLEAN_CSS.contains("min-width: 0 !important"), "prevents horizontal player clipping");
+        assertFalse(BilibiliPageScripts.CLEAN_CSS.contains(".bpx-player-video-perch"), "keeps native progress bar overlay intact");
+        assertTrue(apply.contains(".bpx-player-ctrl-web"), "uses Bilibili native web-fullscreen when available");
+        assertTrue(remove.contains("data-codementor-webfull"), "exits web-fullscreen cleanly on remove");
+        assertTrue(BilibiliPageScripts.togglePlay().contains(".bpx-player-ctrl-play"), "keeps native Bilibili play/pause UI in sync");
         assertFalse(BilibiliPageScripts.CLEAN_CSS.contains(".bpx-player-control"), "player controls stay visible");
         assertFalse(BilibiliPageScripts.CLEAN_CSS.contains("login"), "login dialogs are never hidden");
     }

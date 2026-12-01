@@ -11,6 +11,7 @@ import org.eclipse.swt.graphics.Color;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
+import org.eclipse.swt.layout.RowLayout;
 import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Combo;
 import org.eclipse.swt.widgets.Composite;
@@ -37,12 +38,16 @@ final class SwtNotesPane {
     private final Consumer<Runnable> edt;
     private final Consumer<Boolean> pauseToggled;
     private final Composite root;
+    private final Composite actions;
+    private final Composite actionsDivider;
+    private final Composite footer;
     private final Label status;
     private final Button pauseWhileNotes;
     private final CTabFolder tabs;
     private final StyledText notes;
     private final StyledText subtitles;
-    private final CTabItem versionsTab;
+    private final Composite versionPanel;
+    private CTabItem versionsTab;
     private final Combo versions;
     private final StyledText versionPreview;
     private final Map<String, NotesUndoHistory> histories = new HashMap<>();
@@ -67,24 +72,41 @@ final class SwtNotesPane {
         this.pauseToggled = pauseToggled;
         root = new Composite(parent, SWT.NONE);
         GridLayout layout = new GridLayout(1, false);
-        layout.marginWidth = 6;
-        layout.marginHeight = 4;
+        layout.marginWidth = 8;
+        layout.marginHeight = 6;
         layout.verticalSpacing = 4;
         root.setLayout(layout);
 
-        Composite actions = new Composite(root, SWT.NONE);
-        GridLayout row = new GridLayout(4, false);
-        row.marginWidth = 0;
-        row.marginHeight = 0;
+        tabs = new CTabFolder(root, SWT.FLAT);
+        tabs.setSimple(true);
+        tabs.setBorderVisible(false);
+        tabs.setTabHeight(28);
+        tabs.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
+        Composite writing = new Composite(tabs, SWT.NONE);
+        GridLayout writingLayout = new GridLayout(1, false);
+        writingLayout.marginWidth = 0;
+        writingLayout.marginHeight = 0;
+        writingLayout.verticalSpacing = 0;
+        writing.setLayout(writingLayout);
+        actions = new Composite(writing, SWT.NONE);
+        RowLayout row = new RowLayout(SWT.HORIZONTAL);
+        row.marginLeft = 2;
+        row.marginRight = 2;
+        row.marginTop = 4;
+        row.marginBottom = 4;
+        row.spacing = 6;
+        row.wrap = true;
+        row.pack = true;
         actions.setLayout(row);
         actions.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
-        button(actions, "+ 时间点", "在光标处插入当前播放时间", () -> {
+        // SWT Link creates a SysLink HWND that can crash the IDEA 241 Windows launcher at WM_NCCREATE.
+        button(actions, "＋时间点", "在光标处插入当前播放时间", () -> {
             if (ready() && !composing()) edt.accept(() -> callbacks.requestTimestamp(courseId, lessonId));
         });
-        button(actions, "+ 选中代码", "插入最近使用的 IDEA 编辑器中的选区", () -> {
+        button(actions, "＋选区代码", "插入最近使用的 IDEA 编辑器中的选区", () -> {
             if (ready() && !composing()) edt.accept(() -> callbacks.requestSelectedCode(courseId, lessonId));
         });
-        button(actions, "在 IDEA 打开", "在编辑器中打开本集笔记的只读 Markdown 快照", () -> {
+        button(actions, "IDE预览", "在 IDEA 编辑器中打开本集笔记的只读 Markdown 快照", () -> {
             if (!ready()) return;
             String id = courseId;
             String lesson = lessonId;
@@ -92,31 +114,31 @@ final class SwtNotesPane {
             String text = currentText();
             edt.accept(() -> callbacks.openNotesInIde(id, lesson, title, text));
         });
-        pauseWhileNotes = new Button(actions, SWT.CHECK);
-        pauseWhileNotes.setText("记笔记时暂停");
-        pauseWhileNotes.setSelection(pauseInitially);
-        pauseWhileNotes.addListener(SWT.Selection, event -> pauseToggled.accept(pauseWhileNotes.getSelection()));
-
-        status = new Label(root, SWT.WRAP);
-        status.setLayoutData(new GridData(SWT.FILL, SWT.TOP, true, false));
-
-        tabs = new CTabFolder(root, SWT.BORDER | SWT.FLAT);
-        tabs.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
-        notes = new StyledText(tabs, SWT.MULTI | SWT.V_SCROLL | SWT.WRAP);
+        actionsDivider = new Composite(writing, SWT.NONE);
+        GridData actionsDividerData = new GridData(SWT.FILL, SWT.TOP, true, false);
+        actionsDividerData.heightHint = 1;
+        actionsDivider.setLayoutData(actionsDividerData);
+        notes = new StyledText(writing, SWT.MULTI | SWT.V_SCROLL | SWT.WRAP);
+        notes.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true));
         notes.setWordWrap(true);
-        notes.setMargins(6, 6, 6, 6);
+        notes.setMargins(10, 8, 10, 8);
+        notes.setLineSpacing(3);
         notes.setTextLimit(BilibiliCourseSource.MAX_MATERIAL_CHARS);
         notes.setToolTipText("Ctrl+单击 [mm:ss] 跳到该时间；Ctrl+Z 撤销，Ctrl+Y 重做");
         CTabItem notesTab = new CTabItem(tabs, SWT.NONE);
         notesTab.setText("笔记");
-        notesTab.setControl(notes);
+        notesTab.setControl(writing);
+
         subtitles = new StyledText(tabs, SWT.MULTI | SWT.V_SCROLL | SWT.WRAP | SWT.READ_ONLY);
         subtitles.setWordWrap(true);
-        subtitles.setMargins(6, 6, 6, 6);
+        subtitles.setMargins(10, 8, 10, 8);
+        subtitles.setLineSpacing(3);
+        subtitles.setToolTipText("单击任意字幕行或其 [mm:ss] 时间点可直接跳转播放");
         CTabItem subtitlesTab = new CTabItem(tabs, SWT.NONE);
         subtitlesTab.setText("字幕");
         subtitlesTab.setControl(subtitles);
-        Composite versionPanel = new Composite(tabs, SWT.NONE);
+
+        versionPanel = new Composite(tabs, SWT.NONE);
         versionPanel.setLayout(new GridLayout(3, false));
         versions = new Combo(versionPanel, SWT.READ_ONLY | SWT.DROP_DOWN);
         versions.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
@@ -126,21 +148,24 @@ final class SwtNotesPane {
         versionPreview = new StyledText(versionPanel, SWT.MULTI | SWT.V_SCROLL | SWT.WRAP | SWT.READ_ONLY | SWT.BORDER);
         versionPreview.setWordWrap(true);
         versionPreview.setLayoutData(new GridData(SWT.FILL, SWT.FILL, true, true, 3, 1));
-        versionsTab = new CTabItem(tabs, SWT.NONE);
-        versionsTab.setText("其他版本");
-        versionsTab.setControl(versionPanel);
         tabs.setSelection(0);
 
-        notes.addLineStyleListener(event -> {
-            // Styling only: never touches the document, the caret or an active IME composition.
-            List<StyleRange> ranges = new ArrayList<>();
-            for (Timestamps.Match match : Timestamps.find(event.lineText)) {
-                StyleRange range = new StyleRange(event.lineOffset + match.start(), match.end() - match.start(), link, null);
-                range.underline = true;
-                ranges.add(range);
-            }
-            event.styles = ranges.toArray(StyleRange[]::new);
-        });
+        footer = new Composite(root, SWT.NONE);
+        GridLayout footerLayout = new GridLayout(2, false);
+        footerLayout.marginWidth = 2;
+        footerLayout.marginHeight = 2;
+        footerLayout.horizontalSpacing = 8;
+        footer.setLayout(footerLayout);
+        footer.setLayoutData(new GridData(SWT.FILL, SWT.BOTTOM, true, false));
+        pauseWhileNotes = new Button(footer, SWT.CHECK);
+        pauseWhileNotes.setText("记笔记时暂停");
+        pauseWhileNotes.setSelection(pauseInitially);
+        pauseWhileNotes.addListener(SWT.Selection, event -> pauseToggled.accept(pauseWhileNotes.getSelection()));
+        status = new Label(footer, SWT.RIGHT);
+        status.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+
+        installTimestampHighlight(notes);
+        installTimestampHighlight(subtitles);
         notes.addExtendedModifyListener(event -> {
             if (applying || !ready()) return;
             String inserted = notes.getTextRange(event.start, event.length);
@@ -159,23 +184,60 @@ final class SwtNotesPane {
                 event.doit = false;
             }
         });
+        notes.addListener(SWT.MouseMove, event -> updateLinkCursor(notes, event.x, event.y, (event.stateMask & SWT.MOD1) != 0, false));
         notes.addListener(SWT.MouseDown, event -> {
             if (event.button != 1 || (event.stateMask & SWT.MOD1) == 0 || !ready()) return;
-            int offset;
-            try {
-                offset = notes.getOffsetAtPoint(new Point(event.x, event.y));
-            } catch (IllegalArgumentException outside) {
-                return;
-            }
-            if (offset < 0) return;
-            int seconds = Timestamps.at(notes.getText(), offset);
-            if (seconds < 0) return;
-            String id = courseId;
-            String lesson = lessonId;
-            edt.accept(() -> callbacks.seekNotesTimestamp(id, lesson, seconds));
+            seekAtPoint(notes, event.x, event.y, false);
+        });
+        subtitles.addListener(SWT.MouseMove, event -> updateLinkCursor(subtitles, event.x, event.y, true, true));
+        subtitles.addListener(SWT.MouseDown, event -> {
+            if (event.button != 1 || !ready()) return;
+            seekAtPoint(subtitles, event.x, event.y, true);
         });
         setEnabled(false);
         setStatus("");
+    }
+
+    private void installTimestampHighlight(StyledText target) {
+        target.addLineStyleListener(event -> {
+            // Styling only: never touches the document, the caret or an active IME composition.
+            List<StyleRange> ranges = new ArrayList<>();
+            for (Timestamps.Match match : Timestamps.find(event.lineText)) {
+                StyleRange range = new StyleRange(event.lineOffset + match.start(), match.end() - match.start(), link, null);
+                range.underline = true;
+                ranges.add(range);
+            }
+            event.styles = ranges.toArray(StyleRange[]::new);
+        });
+    }
+
+    private void updateLinkCursor(StyledText target, int x, int y, boolean active, boolean lineFallback) {
+        boolean over = active && ready() && timestampAtPoint(target, x, y, lineFallback) >= 0;
+        target.setCursor(over ? display.getSystemCursor(SWT.CURSOR_HAND) : null);
+    }
+
+    private void seekAtPoint(StyledText target, int x, int y, boolean lineFallback) {
+        int seconds = timestampAtPoint(target, x, y, lineFallback);
+        if (seconds < 0) return;
+        String id = courseId;
+        String lesson = lessonId;
+        edt.accept(() -> callbacks.seekNotesTimestamp(id, lesson, seconds));
+    }
+
+    private static int timestampAtPoint(StyledText target, int x, int y, boolean lineFallback) {
+        int offset;
+        try {
+            offset = target.getOffsetAtPoint(new Point(x, y));
+        } catch (IllegalArgumentException outside) {
+            return -1;
+        }
+        if (offset < 0) return -1;
+        String text = target.getText();
+        int direct = Timestamps.at(text, offset);
+        if (direct >= 0 || !lineFallback) return direct;
+        int lineIndex = target.getLineAtOffset(offset);
+        List<Timestamps.Match> matches = Timestamps.find(target.getLine(lineIndex));
+        return matches.isEmpty() ? -1 : matches.get(0).seconds();
     }
 
     Composite control() { return root; }
@@ -184,17 +246,28 @@ final class SwtNotesPane {
         return notes.getText();
     }
 
-    void applyTheme(Color background, Color foreground, Color editorBackground, Color editorForeground, Color linkColor) {
+    void applyTheme(Color background, Color foreground, Color editorBackground, Color editorForeground,
+                    Color linkColor, Color muted, Color divider) {
         link = linkColor;
-        for (var control : new org.eclipse.swt.widgets.Control[]{root, status, pauseWhileNotes, tabs}) {
+        for (var control : new org.eclipse.swt.widgets.Control[]{root, footer, pauseWhileNotes, tabs, actions, notes.getParent(), versionPanel}) {
             control.setBackground(background);
             control.setForeground(foreground);
         }
+        status.setBackground(background);
+        status.setForeground(muted);
+        actionsDivider.setBackground(divider);
         for (StyledText text : new StyledText[]{notes, subtitles, versionPreview}) {
             text.setBackground(editorBackground);
             text.setForeground(editorForeground);
         }
+        tabs.setSelectionBackground(editorBackground);
+        tabs.setSelectionForeground(editorForeground);
+        for (var action : actions.getChildren()) {
+            action.setBackground(background);
+            action.setForeground(foreground);
+        }
         notes.redraw();
+        subtitles.redraw();
     }
 
     void setPauseWhileNotes(boolean value) {
@@ -223,14 +296,16 @@ final class SwtNotesPane {
 
     void applyContent(LessonContent.Snapshot snapshot) {
         if (!snapshot.courseId().equals(courseId) || !snapshot.lessonId().equals(lessonId)) return;
-        if (!subtitles.getText().equals(snapshot.subtitles())) replaceText(subtitles, snapshot.subtitles());
+        String subtitleText = snapshot.subtitles().isBlank()
+                ? "暂未导入本集字幕，可在右侧「跟课助手」点击「读取字幕」。" : snapshot.subtitles();
+        if (!subtitles.getText().equals(subtitleText)) replaceText(subtitles, subtitleText);
         updateVersions(snapshot.alternates());
         if (!loaded) {
             loaded = true;
             replaceText(notes, snapshot.notes());
             histories.computeIfAbsent(key(), k -> new NotesUndoHistory());
             setEnabled(true);
-            setStatus(snapshot.notes().isEmpty() ? "开始记录本集笔记；输入后会自动保存。" : "");
+            setStatus(snapshot.notes().isEmpty() ? "Ctrl+点时间点跳转 · 自动保存" : "自动保存");
             return;
         }
         // Another editor changed the shared notes. Local unsaved typing wins and is saved next.
@@ -241,7 +316,7 @@ final class SwtNotesPane {
         notes.setCaretOffset(Math.min(caret, notes.getCharCount()));
         notes.setTopIndex(top);
         history().clear();
-        setStatus("已同步其他窗口中的修改。");
+        setStatus("已同步其他窗口中的修改");
     }
 
     void saved(String course, String lesson, long revision, String failure) {
@@ -342,14 +417,19 @@ final class SwtNotesPane {
     }
 
     private void setEnabled(boolean enabled) {
+        actions.setEnabled(enabled);
+        for (var child : actions.getChildren()) child.setEnabled(enabled);
         notes.setEditable(enabled);
         notes.setEnabled(enabled);
     }
 
     private void setStatus(String text) {
         if (status.isDisposed()) return;
-        status.setText(text == null ? "" : text);
-        root.layout(true);
+        String message = text == null ? "" : text;
+        if (status.getText().equals(message)) return;
+        status.setText(message);
+        status.setToolTipText(status.getText());
+        footer.layout(true);
     }
 
     private void updateVersions(List<LessonContent.AlternateView> items) {
@@ -359,8 +439,18 @@ final class SwtNotesPane {
             String kind = item.kind() == LessonContent.Kind.NOTES ? "笔记" : "字幕";
             versions.add(kind + " · " + (item.origin().isBlank() ? "未知来源" : item.origin()));
         }
-        versionsTab.setText(items.isEmpty() ? "其他版本" : "其他版本 (" + items.size() + ")");
-        if (!items.isEmpty()) {
+        if (items.isEmpty()) {
+            if (versionsTab != null && !versionsTab.isDisposed()) {
+                if (tabs.getSelection() == versionsTab) tabs.setSelection(0);
+                versionsTab.dispose();
+            }
+            versionsTab = null;
+        } else {
+            if (versionsTab == null || versionsTab.isDisposed()) {
+                versionsTab = new CTabItem(tabs, SWT.NONE);
+                versionsTab.setControl(versionPanel);
+            }
+            versionsTab.setText("其他版本 (" + items.size() + ")");
             versions.select(0);
         }
         showVersion();

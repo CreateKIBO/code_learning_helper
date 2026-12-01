@@ -3,10 +3,16 @@ package com.codementor.player;
 import com.codementor.course.LessonContent;
 import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
+import org.eclipse.swt.custom.StyledText;
+import org.eclipse.swt.custom.SashForm;
+import org.eclipse.swt.widgets.Button;
+import org.eclipse.swt.layout.RowLayout;
 import org.eclipse.swt.internal.win32.OS;
+import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Shell;
 
 import java.net.URI;
+import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -32,6 +38,9 @@ public class WindowsFloatingPlayerNativeTest extends LightPlatformTestCase {
             player.open(new CoursePlayerHost.OpenRequest(1, "c", "BV12J41137hu:1", "课程", "第 1 集", "BV12J41137hu", 1, 0,
                     0, URI.create("about:blank"), URI.create("about:blank"), false, true, false, preferences,
                     new CoursePlayerHost.Theme(0x2B2B2B, 0xDDDDDD, 0x1E1E1E, 0xEEEEEE, 0x589DF6, 0x888888)));
+            player.showLessonContent(new LessonContent.Snapshot("c", "BV12J41137hu:1", "启动时的笔记", "", "",
+                    List.of(), List.of(), 1));
+            assertTrue(onSwt(player, shell -> hasNotes(shell, "启动时的笔记")));
             long handle = onSwt(player, shell -> shell.handle);
             int width = onSwt(player, shell -> shell.getBounds().width);
             onSwt(player, shell -> WindowsWin32.setTopmost(shell, true));
@@ -42,13 +51,49 @@ public class WindowsFloatingPlayerNativeTest extends LightPlatformTestCase {
             player.toggleNotes();
             int wider = onSwt(player, shell -> shell.getBounds().width);
             assertTrue("notes widen the window: " + width + " -> " + wider, wider > width);
+            assertEquals(3, (int) onSwt(player, shell -> {
+                for (var child : shell.getChildren()) {
+                    if (child instanceof SashForm split) {
+                        split.setWeights(4, 1);
+                        shell.layout(true, true);
+                        return countVisibleActions(split);
+                    }
+                }
+                return 0;
+            }));
             player.toggleNotes();
             assertEquals(width, (int) onSwt(player, shell -> shell.getBounds().width));
             player.close();
-            while (!closed.isDone()) PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (!closed.isDone() && System.nanoTime() < deadline) {
+                PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+                Thread.sleep(20);
+            }
+            closed.get(1, TimeUnit.SECONDS);
         } finally {
             runtime.dispose();
         }
+    }
+
+    private static int countVisibleActions(Composite parent) {
+        int count = 0;
+        for (var child : parent.getChildren()) {
+            if (parent.getLayout() instanceof RowLayout && child instanceof Button && child.isVisible()) {
+                var rect = child.getBounds();
+                if (parent.getClientArea().contains(rect.x + rect.width - 1, rect.y + rect.height - 1)) count++;
+            } else if (child instanceof Composite composite) {
+                count += countVisibleActions(composite);
+            }
+        }
+        return count;
+    }
+
+    private static boolean hasNotes(Composite parent, String expected) {
+        for (var child : parent.getChildren()) {
+            if (child instanceof StyledText text && text.getText().equals(expected)) return true;
+            if (child instanceof Composite composite && hasNotes(composite, expected)) return true;
+        }
+        return false;
     }
 
     private static <T> T onSwt(WindowsFloatingPlayer player, java.util.function.Function<Shell, T> action) throws Exception {

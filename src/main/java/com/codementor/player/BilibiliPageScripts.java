@@ -21,17 +21,28 @@ public final class BilibiliPageScripts {
     static final String[] CONTAINERS = {"#bilibili-player", ".bpx-player-container", "#playerWrap", ".player-wrap"};
 
     static final String CLEAN_CSS = String.join("\n",
-            "html." + ROOT_CLASS + ", html." + ROOT_CLASS + " body { overflow: hidden !important; }",
+            "html." + ROOT_CLASS + ", html." + ROOT_CLASS + " body { overflow: hidden !important; background: #000 !important;",
+            "  margin: 0 !important; padding: 0 !important; min-width: 0 !important; min-height: 0 !important; }",
             "html." + ROOT_CLASS + " #biliMainHeader, html." + ROOT_CLASS + " .bili-header,",
             "html." + ROOT_CLASS + " .fixed-header, html." + ROOT_CLASS + " .right-container,",
             "html." + ROOT_CLASS + " #reco_list, html." + ROOT_CLASS + " .recommend-list-v1,",
             "html." + ROOT_CLASS + " #commentapp, html." + ROOT_CLASS + " #comment,",
             "html." + ROOT_CLASS + " .comment-container, html." + ROOT_CLASS + " .video-info-container,",
             "html." + ROOT_CLASS + " .video-toolbar-container, html." + ROOT_CLASS + " .fixed-sidenav-storage,",
-            "html." + ROOT_CLASS + " .float-nav-exp, html." + ROOT_CLASS + " .bili-footer { display: none !important; }",
+            "html." + ROOT_CLASS + " .float-nav-exp, html." + ROOT_CLASS + " .bili-footer,",
+            "html." + ROOT_CLASS + " .bpx-player-sending-area, html." + ROOT_CLASS + " .bpx-player-sending-bar,",
+            "html." + ROOT_CLASS + " .bpx-player-mini-warp, html." + ROOT_CLASS + " .mini-player,",
+            "html." + ROOT_CLASS + " .ad-report, html." + ROOT_CLASS + " .activity-m-v1,",
+            "html." + ROOT_CLASS + " .pop-live-small-mode, html." + ROOT_CLASS + " .vcd { display: none !important; }",
             "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] { position: fixed !important; inset: 0 !important;",
-            "  width: 100vw !important; height: 100vh !important; max-width: none !important;",
-            "  margin: 0 !important; z-index: 999 !important; }");
+            "  width: 100vw !important; height: 100vh !important; min-width: 0 !important; min-height: 0 !important;",
+            "  max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important;",
+            "  z-index: 9999 !important; background: #000 !important; }",
+            "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-container,",
+            "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-primary-area,",
+            "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-video-area { width: 100% !important;",
+            "  height: 100% !important; min-width: 0 !important; min-height: 0 !important;",
+            "  max-width: none !important; max-height: none !important; }");
 
     private BilibiliPageScripts() {}
 
@@ -66,10 +77,10 @@ public final class BilibiliPageScripts {
                       var t = NaN, d = NaN, paused = null;
                       if (p && typeof p.getCurrentTime === 'function') t = Number(p.getCurrentTime());
                       if (p && typeof p.getDuration === 'function') d = Number(p.getDuration());
-                      if (p && typeof p.isPaused === 'function') paused = !!p.isPaused();
+                      if (v) paused = !!v.paused;
+                      else if (p && typeof p.isPaused === 'function') paused = !!p.isPaused();
                       if (!(t >= 0) && v) t = Number(v.currentTime);
                       if (!(d > 0) && v) d = Number(v.duration);
-                      if (paused === null && v) paused = !!v.paused;
                       if (!(t >= 0) || !isFinite(t) || paused === null) return;
                       var m = location.pathname.match(/\\/video\\/(BV[0-9A-Za-z]{10})/);
                       var part = Number(new URLSearchParams(location.search).get('p') || '1');
@@ -79,7 +90,7 @@ public final class BilibiliPageScripts {
                   }
                   function onPause(e) {
                     var tag = e.target && e.target.tagName;
-                    if (tag === 'VIDEO' || tag === 'BWP-VIDEO') read();
+                    if ((tag === 'VIDEO' || tag === 'BWP-VIDEO') && e.target.readyState >= 2) read();
                   }
                   document.addEventListener('pause', onPause, true);
                   window.__codementorReporter = { g: g, timer: setInterval(read, 1000), onPause: onPause };
@@ -112,12 +123,27 @@ public final class BilibiliPageScripts {
                     }
                     return null;
                   }
+                  function nudgeResize() {
+                    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                  }
                   function attempt() {
                     try {
-                      if (document.getElementById('%s')) { %s return; }
+                      var existing = document.getElementById('%s');
+                      if (existing) {
+                        if (!document.querySelector('[%s]')) {
+                          var fresh = find();
+                          if (fresh) {
+                            fresh.setAttribute('%s', '');
+                            document.documentElement.classList.add('%s');
+                            nudgeResize();
+                          }
+                        }
+                        %s
+                        return;
+                      }
                       var el = find();
                       if (!el) {
-                        if (++tries < 20) { setTimeout(attempt, 500); return; }
+                        if (++tries < 60) { setTimeout(attempt, 150); return; }
                         %s
                         return;
                       }
@@ -127,12 +153,23 @@ public final class BilibiliPageScripts {
                       style.textContent = %s;
                       (document.head || document.documentElement).appendChild(style);
                       document.documentElement.classList.add('%s');
+                      var bpx = el.matches && el.matches('.bpx-player-container') ? el : el.querySelector('.bpx-player-container');
+                      if (bpx && bpx.getAttribute('data-screen') !== 'web') {
+                        var webBtn = bpx.querySelector('.bpx-player-ctrl-web');
+                        if (webBtn) {
+                          bpx.setAttribute('data-codementor-webfull', '1');
+                          webBtn.click();
+                        }
+                      }
+                      nudgeResize();
+                      setTimeout(nudgeResize, 250);
                       %s
                     } catch (e) { %s }
                   }
                   attempt();
                 })();
-                """.formatted(selectors, STYLE_ID, report(bridge, generation, "clean-on"),
+                """.formatted(selectors, STYLE_ID, PLAYER_MARK, PLAYER_MARK, ROOT_CLASS,
+                report(bridge, generation, "clean-on"),
                 report(bridge, generation, "clean-unavailable"), PLAYER_MARK, STYLE_ID, jsString(CLEAN_CSS),
                 ROOT_CLASS, report(bridge, generation, "clean-on"), report(bridge, generation, "clean-unavailable"));
     }
@@ -143,28 +180,50 @@ public final class BilibiliPageScripts {
         return """
                 (function () {
                   try {
+                    var webMarked = document.querySelectorAll('[data-codementor-webfull]');
+                    for (var j = 0; j < webMarked.length; j++) {
+                      if (webMarked[j].getAttribute('data-screen') === 'web') {
+                        var exitBtn = webMarked[j].querySelector('.bpx-player-ctrl-web');
+                        if (exitBtn) exitBtn.click();
+                      }
+                      webMarked[j].removeAttribute('data-codementor-webfull');
+                    }
                     var style = document.getElementById('%s');
                     if (style) style.remove();
                     document.documentElement.classList.remove('%s');
                     var marked = document.querySelectorAll('[%s]');
                     for (var i = 0; i < marked.length; i++) marked[i].removeAttribute('%s');
+                    window.dispatchEvent(new Event('resize'));
                   } catch (e) {}
                   %s
                 })();
                 """.formatted(STYLE_ID, ROOT_CLASS, PLAYER_MARK, PLAYER_MARK, report(bridge, generation, "clean-off"));
     }
 
+    /** Nudges Bilibili's player layout engine after the floating shell or notes drawer resizes. */
+    public static String notifyResize() {
+        return "(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) {} })();";
+    }
+
     public static String togglePlay() {
         return media("""
-                var paused = p && typeof p.isPaused === 'function' ? !!p.isPaused() : (v ? !!v.paused : null);
+                var ctrl = document.querySelector('.bpx-player-ctrl-play');
+                if (ctrl) { ctrl.click(); return; }
+                var paused = v ? !!v.paused : (p && typeof p.isPaused === 'function' ? !!p.isPaused() : null);
                 if (paused === null) return;
-                if (paused) { if (p && typeof p.play === 'function') p.play(); else if (v) v.play(); }
-                else { if (p && typeof p.pause === 'function') p.pause(); else if (v) v.pause(); }
+                if (paused) { if (v) v.play(); else if (p && typeof p.play === 'function') p.play(); }
+                else { if (v) v.pause(); else if (p && typeof p.pause === 'function') p.pause(); }
                 """);
     }
 
     public static String pause() {
-        return media("if (p && typeof p.pause === 'function') p.pause(); else if (v) v.pause();");
+        return media("""
+                var paused = v ? !!v.paused : (p && typeof p.isPaused === 'function' ? !!p.isPaused() : true);
+                if (paused) return;
+                var ctrl = document.querySelector('.bpx-player-ctrl-play');
+                if (ctrl) { ctrl.click(); return; }
+                if (v) v.pause(); else if (p && typeof p.pause === 'function') p.pause();
+                """);
     }
 
     public static String seekBy(int deltaSeconds) {

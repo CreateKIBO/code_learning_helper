@@ -145,6 +145,58 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         assertEquals(VIDEO + ":3", library.course(VIDEO).resumeLessonId());
     }
 
+    public void testCoursesSharingAVideoKeepSeparateResumeAndNotesTargets() throws Exception {
+        String lesson = VIDEO + ":2";
+        Course review = new Course("review", "Servlet 复习");
+        review.lessons.add(new Lesson(VIDEO, 2, 2, "P2"));
+        library.importCourse(review);
+        library.recordResume(review.id, lesson, 40);
+        service.continueLearning(getProject(), VIDEO, lesson);
+        long first = host.requests.get(0).generation();
+        service.sample(first, "playing", 1180, VIDEO, 2);
+
+        service.continueLearning(getProject(), review.id, lesson);
+        var second = host.requests.get(1);
+        assertEquals(review.id, service.state().courseId());
+        assertEquals(40, second.seconds());
+        assertTrue(second.seekInPlace());
+        assertTrue(first != second.generation());
+        service.sample(second.generation(), "playing", 50, VIDEO, 2);
+        service.sample(first, "paused", 1190, VIDEO, 2);
+        service.requestTimestamp(review.id, lesson);
+        assertEquals(List.of("[00:50] "), host.inserted);
+        service.close();
+        flush();
+        assertEquals(1180, library.course(VIDEO).lesson(lesson).seconds());
+        assertEquals(50, library.course(review.id).lesson(lesson).seconds());
+    }
+
+    public void testJcefOpenFailureFallsBackOnceAndRetainsTheLesson() {
+        List<CoursePlayerService.Engine> attempted = new ArrayList<>();
+        FakeHost jcef = new FakeHost() {
+            @Override public void open(OpenRequest request) {
+                service.failed(this, new IllegalStateException("JCEF creation failed"));
+            }
+        };
+        service.setHostFactoryForTests(engine -> {
+            attempted.add(engine);
+            return switch (engine) {
+                case WEBVIEW2 -> null;
+                case JCEF -> jcef;
+                case EXTERNAL -> host;
+            };
+        });
+        service.continueLearning(getProject(), VIDEO, null);
+        assertEquals(List.of(CoursePlayerService.Engine.WEBVIEW2, CoursePlayerService.Engine.JCEF,
+                CoursePlayerService.Engine.EXTERNAL), attempted);
+        assertTrue(jcef.closed);
+        assertEquals(1, host.requests.size());
+        assertEquals(1120, host.requests.get(0).seconds());
+        service.failed(host, new IllegalStateException("external launch failed"));
+        assertEquals(3, attempted.size());
+        assertFalse(service.isOpen());
+    }
+
     public void testRemovingTheCourseClosesThePlayer() throws Exception {
         service.continueLearning(getProject(), VIDEO, null);
         library.remove(VIDEO);
@@ -157,7 +209,7 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
     }
 
-    static final class FakeHost implements CoursePlayerHost {
+    static class FakeHost implements CoursePlayerHost {
         final List<OpenRequest> requests = new ArrayList<>();
         final List<String> messages = new ArrayList<>();
         final List<String> inserted = new ArrayList<>();

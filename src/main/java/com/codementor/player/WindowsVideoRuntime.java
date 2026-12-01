@@ -16,6 +16,9 @@ import java.util.function.Consumer;
 public final class WindowsVideoRuntime implements Disposable {
     private static final Logger LOG = Logger.getInstance(WindowsVideoRuntime.class);
     private final CompletableFuture<Display> ready = new CompletableFuture<>();
+    // Each stage enqueues one command on the Display. Independent callbacks on ready
+    // can run in reverse order when the first caller arrives before Display creation.
+    private CompletableFuture<Display> submitted = ready;
     private volatile boolean stopped;
 
     public WindowsVideoRuntime() {
@@ -43,8 +46,8 @@ public final class WindowsVideoRuntime implements Disposable {
         }
     }
 
-    void post(Consumer<Display> action, Consumer<Throwable> failed) {
-        ready.whenComplete((display, error) -> {
+    synchronized void post(Consumer<Display> action, Consumer<Throwable> failed) {
+        submitted = submitted.whenComplete((display, error) -> {
             if (error != null) {
                 failed.accept(error);
                 return;

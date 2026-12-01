@@ -54,6 +54,8 @@ import java.util.concurrent.TimeUnit;
  */
 @Service(Service.Level.APP)
 public final class CoursePlayerService implements Disposable, CoursePlayerHost.Callbacks {
+    enum Engine { WEBVIEW2, JCEF, EXTERNAL }
+    private static final List<Engine> HOST_ORDER = List.of(Engine.WEBVIEW2, Engine.JCEF, Engine.EXTERNAL);
     private static final Logger LOG = Logger.getInstance(CoursePlayerService.class);
     private static final int MAX_CODE_CHARS = 8_000;
 
@@ -73,7 +75,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     private final CourseLibraryCore library;
     private final CourseLibraryCore.Listener libraryListener;
     private CoursePlayerHost host;
-    private boolean windowsFailed;
+    private int nextHostIndex;
     private CourseView course;
     private PlayerPreferences.Snapshot preferences;
     private CoursePlayerHost.OpenRequest lastRequest;
@@ -84,7 +86,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     private HostFactory hostFactory = this::createHost;
 
     interface HostFactory {
-        CoursePlayerHost create(boolean windowsFailed);
+        @Nullable CoursePlayerHost create(Engine engine);
     }
 
     public CoursePlayerService() {
@@ -171,19 +173,19 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         PlaybackTracker.Target target = new PlaybackTracker.Target(courseId, lessonId, lesson.video(), lesson.part(),
                 mode, Math.max(0, seconds));
         // Continue Learning on the lesson that is already playing must not jump back to the last save.
-        boolean keepPosition = sameLesson && current.mode() == PlaybackTracker.Mode.RESUME
+        boolean sameCourse = current != null && current.courseId().equals(courseId);
+        boolean keepPosition = sameLesson && sameCourse && current.mode() == PlaybackTracker.Mode.RESUME
                 && mode == PlaybackTracker.Mode.RESUME && current.lessonId().equals(lessonId);
         long generation;
         if (keepPosition) {
             generation = tracker.generation();
-        } else if (sameLesson) {
+        } else if (sameLesson && sameCourse) {
             tracker.retarget(target);
             generation = tracker.generation();
         } else {
             generation = tracker.begin(target, now());
         }
         course = view;
-        CoursePlayerHost active = host();
         int index = view.indexOf(lessonId);
         URI watch;
         URI embed;
@@ -194,12 +196,23 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
             setMessage(invalid.getMessage());
             return;
         }
+        if (host == null) {
+            nextHostIndex = 0;
+            host = nextAvailableHost();
+        }
+        CoursePlayerHost active = host;
+        if (active == null) {
+            tracker.end();
+            setMessage("没有可用的课程播放器。");
+            return;
+        }
         lastRequest = new CoursePlayerHost.OpenRequest(generation, courseId, lessonId, view.title(), lesson.title(),
                 lesson.video(), lesson.part(), lesson.cid(), keepPosition ? -1 : Math.max(0, seconds), watch, embed,
                 index > 0, index >= 0 && index + 1 < view.lessons().size(), sameLesson, preferences, theme());
         message = mode == PlaybackTracker.Mode.EVIDENCE ? "正在回看课程依据，不改变续学位置。" : "";
         if (!active.supportsMediaControl()) message = "已在" + active.name() + "打开本集；进度请用「记时间点」保存。";
-        active.open(lastRequest);
+        openHost(active, lastRequest);
+        if (host == null) return;
         if (mode == PlaybackTracker.Mode.RESUME && !keepPosition) {
             try {
                 library.recordResume(courseId, lessonId, Math.max(0, seconds));
@@ -207,7 +220,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
                 LOG.debug(removed);
             }
         }
-        if (active.supportsNotes()) loadNotes(courseId, lessonId);
+        if (host.supportsNotes()) loadNotes(courseId, lessonId);
         fire();
     }
 
@@ -364,24 +377,27 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     public void failed(CoursePlayerHost source, Throwable error) {
         if (source != host) return;
         LOG.warn("Course player failed; switching to a fallback", error);
-        CoursePlayerHost failedHost = host;
-        boolean wasWindows = failedHost instanceof WindowsFloatingPlayer;
         host = null;
-        if (failedHost != null) failedHost.close();
-        if (wasWindows) windowsFailed = true;
+        source.close();
         CoursePlayerHost.OpenRequest replay = lastRequest;
         if (replay == null) {
             tracker.end();
             fire();
             return;
         }
-        CoursePlayerHost fallback = host();
-        message = "WebView2 播放器无法启动，已改用" + fallback.name() + "。";
+        host = nextAvailableHost();
+        if (host == null) {
+            tracker.end();
+            lastRequest = null;
+            setMessage("课程视频打开失败，请稍后重试。");
+            return;
+        }
+        message = source.name() + "无法打开视频，已改用" + host.name() + "。";
         lastRequest = new CoursePlayerHost.OpenRequest(replay.generation(), replay.courseId(), replay.lessonId(),
                 replay.courseTitle(), replay.lessonTitle(), replay.video(), replay.part(), replay.cid(),
                 Math.max(0, replay.seconds()), replay.watchUrl(), replay.embedUrl(), replay.hasPrevious(), replay.hasNext(),
                 false, replay.preferences(), replay.theme());
-        fallback.open(lastRequest);
+        openHost(host, lastRequest);
         fire();
     }
 
@@ -561,18 +577,34 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         }
     }
 
-    private CoursePlayerHost host() {
-        if (host == null) host = hostFactory.create(windowsFailed);
-        return host;
+    private void openHost(CoursePlayerHost player, CoursePlayerHost.OpenRequest request) {
+        try {
+            player.open(request);
+        } catch (RuntimeException | LinkageError error) {
+            failed(player, error);
+        }
     }
 
-    private CoursePlayerHost createHost(boolean skipWindows) {
-        if (!skipWindows && WindowsFloatingPlayer.isSupported()) {
-            return new WindowsFloatingPlayer(ApplicationManager.getApplication().getService(WindowsVideoRuntime.class),
-                    this, bridgeName);
+    private @Nullable CoursePlayerHost nextAvailableHost() {
+        while (nextHostIndex < HOST_ORDER.size()) {
+            Engine engine = HOST_ORDER.get(nextHostIndex++);
+            try {
+                CoursePlayerHost candidate = hostFactory.create(engine);
+                if (candidate != null) return candidate;
+            } catch (RuntimeException | LinkageError unavailable) {
+                LOG.warn("Cannot create course player " + engine, unavailable);
+            }
         }
-        if (JcefPlayerHost.isSupported()) return new JcefPlayerHost(this);
-        return new ExternalBrowserHost(this);
+        return null;
+    }
+
+    private @Nullable CoursePlayerHost createHost(Engine engine) {
+        return switch (engine) {
+            case WEBVIEW2 -> WindowsFloatingPlayer.isSupported() ? new WindowsFloatingPlayer(
+                    ApplicationManager.getApplication().getService(WindowsVideoRuntime.class), this, bridgeName) : null;
+            case JCEF -> JcefPlayerHost.isSupported() ? new JcefPlayerHost(this) : null;
+            case EXTERNAL -> new ExternalBrowserHost(this);
+        };
     }
 
     void setHostFactoryForTests(@Nullable HostFactory factory) {

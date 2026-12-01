@@ -1,6 +1,7 @@
 package com.codementor.course;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 
 /**
@@ -14,6 +15,10 @@ public final class LessonContent {
     String subtitles = "";
     Versions versions = new Versions();
     List<Exchange> conversation = new ArrayList<>();
+    enum Part { NOTES, SUBTITLES, CONVERSATION, VERSIONS }
+
+    // Cleared only after all files for this revision reach disk.
+    final EnumSet<Part> unsaved = EnumSet.noneOf(Part.class);
     long revision;
 
     /** {@code versions.json}: where the current notes came from and conflicting copies kept for the learner. */

@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -298,6 +299,49 @@ class CourseLibraryCoreTest {
         assertEquals(0, again.lessons().get(0).seconds());
         assertFalse(again.lessons().get(0).watched());
         assertEquals("", core.content(VIDEO, VIDEO + ":1").get().notes());
+    }
+
+    @Test
+    void identicalNotesRetryWritesTheFailedRevision() throws Exception {
+        CourseLibraryCore core = open();
+        String lessonId = VIDEO + ":1";
+        core.importCourse(parts(VIDEO, "Java", 1));
+        core.content(VIDEO, lessonId).get();
+        Path notes = new CourseStore(root).lessonFile(VIDEO, lessonId, CourseStore.NOTES);
+        Path blocker = Files.createDirectories(notes.resolve("blocker"));
+
+        var failed = core.updateNotes(VIDEO, lessonId, "数组练习").get();
+        assertThrows(ExecutionException.class, () -> failed.durable().get(5, TimeUnit.SECONDS));
+        Files.delete(blocker);
+        Files.delete(notes);
+        var retry = core.updateNotes(VIDEO, lessonId, "数组练习").get();
+        retry.durable().get(5, TimeUnit.SECONDS);
+        assertEquals(failed.snapshot().revision(), retry.snapshot().revision());
+        assertEquals("数组练习", open().content(VIDEO, lessonId).get().notes());
+    }
+
+    @Test
+    void reopeningAnOldProjectInTheSameIdeRetriesAllUnwrittenMaterial() throws Exception {
+        CourseLibraryCore core = open();
+        String lessonId = VIDEO + ":1";
+        core.importCourse(parts(VIDEO, "Java", 1));
+        core.content(VIDEO, lessonId).get();
+        // The first file (notes) succeeds; block the following subtitles file.
+        Path subtitles = new CourseStore(root).lessonFile(VIDEO, lessonId, CourseStore.SUBTITLES);
+        Path blocker = Files.createDirectories(subtitles.resolve("blocker"));
+        var data = legacy(lessonId, lesson(1, 30, true, "笔记", "字幕", turns("A", 3), ""));
+        assertEquals(CourseLibraryCore.MigrationStatus.FAILED, core.migrateLegacy("a", "A", data).get().status());
+        assertFalse(core.isMigrated("a"));
+
+        Files.delete(blocker);
+        Files.delete(subtitles);
+        assertEquals(CourseLibraryCore.MigrationStatus.MIGRATED, core.migrateLegacy("a", "A", data).get().status());
+        var restarted = open();
+        assertTrue(restarted.isMigrated("a"));
+        var saved = restarted.content(VIDEO, lessonId).get();
+        assertEquals("笔记", saved.notes());
+        assertEquals("字幕", saved.subtitles());
+        assertEquals(3, saved.conversation().size());
     }
 
     @Test

@@ -16,6 +16,7 @@ import com.codementor.course.LegacyCourseLibrary.SnapshotLesson;
 import com.codementor.course.LessonContent.Alternate;
 import com.codementor.course.LessonContent.Exchange;
 import com.codementor.course.LessonContent.Kind;
+import com.codementor.course.LessonContent.Part;
 import com.codementor.course.LessonContent.Snapshot;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
@@ -62,8 +63,6 @@ public final class CourseLibraryCore {
 
     /** A notes/material change accepted in memory; {@code durable} completes after the files are replaced. */
     public record Accepted(Snapshot snapshot, CompletableFuture<Snapshot> durable) {}
-
-    private enum Part { NOTES, SUBTITLES, CONVERSATION, VERSIONS }
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
 
@@ -588,16 +587,15 @@ public final class CourseLibraryCore {
                 LessonContent content = contents.get(key(courseId, lessonId));
                 if (lesson == null || content == null) throw new IllegalStateException("这一集已从课程库移除。");
                 Set<Part> parts = change.apply(content);
-                Snapshot snapshot;
-                CompletableFuture<Snapshot> durable;
-                if (parts.isEmpty()) {
-                    snapshot = content.snapshot(courseId, lessonId);
-                    durable = flush().thenApply(done -> snapshot);
-                    return new Accepted(snapshot, durable);
+                if (!parts.isEmpty()) {
+                    content.revision++;
+                    content.unsaved.addAll(parts);
                 }
-                content.revision++;
-                snapshot = content.snapshot(courseId, lessonId);
-                durable = writeContent(courseId, lessonId, content, parts).thenApply(done -> snapshot);
+                Snapshot snapshot = content.snapshot(courseId, lessonId);
+                CompletableFuture<Snapshot> durable = content.unsaved.isEmpty()
+                        ? CompletableFuture.completedFuture(snapshot)
+                        : writeContent(courseId, lessonId, content).thenApply(done -> snapshot);
+                if (parts.isEmpty()) return new Accepted(snapshot, durable);
                 if (parts.contains(Part.NOTES) || parts.contains(Part.SUBTITLES)) {
                     String hash = CourseIds.materialHash(content.notes, content.subtitles);
                     if (!hash.equals(lesson.materialHash)) {
@@ -613,13 +611,17 @@ public final class CourseLibraryCore {
     }
 
     /** Must hold the lock. */
-    private CompletableFuture<Void> writeContent(String courseId, String lessonId, LessonContent content, Set<Part> parts) {
-        Map<Path, String> files = contentFiles(courseId, lessonId, content, parts);
+    private CompletableFuture<Void> writeContent(String courseId, String lessonId, LessonContent content) {
+        Map<Path, String> files = contentFiles(courseId, lessonId, content, content.unsaved);
+        long revision = content.revision;
         long seq = ++sequence;
         CompletableFuture<Void> done = new CompletableFuture<>();
         io.execute(() -> {
             try {
                 for (var file : files.entrySet()) store.write(file.getKey(), file.getValue(), seq);
+                synchronized (lock) {
+                    if (content.revision == revision) content.unsaved.clear();
+                }
                 done.complete(null);
             } catch (Throwable error) {
                 errors.accept(error);
@@ -701,6 +703,7 @@ public final class CourseLibraryCore {
             }
             // 2. Merge in memory and snapshot the files to write.
             Map<Path, String> files = new LinkedHashMap<>();
+            Map<LessonContent, Long> revisions = new HashMap<>();
             long seq;
             synchronized (lock) {
                 for (var entry : reads.entrySet()) contents.putIfAbsent(entry.getKey(), entry.getValue());
@@ -709,7 +712,7 @@ public final class CourseLibraryCore {
                         skipped.add(old.id());
                         continue;
                     }
-                    Course course = mergeLegacyCourse(old, origin, files);
+                    Course course = mergeLegacyCourse(old, origin, files, revisions);
                     migrated.add(course.id);
                     renamed.put(old.id(), course.id);
                 }
@@ -725,6 +728,9 @@ public final class CourseLibraryCore {
             entry.projectName = projectName;
             entry.completedAt = clock.getAsLong();
             synchronized (lock) {
+                revisions.forEach((content, revision) -> {
+                    if (content.revision == revision) content.unsaved.clear();
+                });
                 catalog.migrations.add(entry);
                 json = GSON.toJson(catalog);
                 catalogSeq = ++sequence;
@@ -761,7 +767,8 @@ public final class CourseLibraryCore {
     }
 
     /** Must hold the lock. Idempotent: merging the same legacy course twice changes nothing the second time. */
-    private Course mergeLegacyCourse(SnapshotCourse old, String origin, Map<Path, String> files) {
+    private Course mergeLegacyCourse(SnapshotCourse old, String origin, Map<Path, String> files,
+                                     Map<LessonContent, Long> revisions) {
         Course course = findWithAlias(old.id());
         boolean created = course == null;
         if (created) {
@@ -823,7 +830,11 @@ public final class CourseLibraryCore {
             }
             if (!parts.isEmpty()) {
                 content.revision++;
-                files.putAll(contentFiles(course.id, shared.id(), content, parts));
+                content.unsaved.addAll(parts);
+            }
+            if (!content.unsaved.isEmpty()) {
+                files.putAll(contentFiles(course.id, shared.id(), content, content.unsaved));
+                revisions.put(content, content.revision);
             }
             shared.materialHash = CourseIds.materialHash(content.notes, content.subtitles);
         }

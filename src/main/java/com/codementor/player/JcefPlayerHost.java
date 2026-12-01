@@ -129,12 +129,11 @@ final class JcefPlayerHost implements CoursePlayerHost {
 
     @Override
     public void close() {
-        if (frame == null) return;
         JFrame closing = frame;
         frame = null;
         if (browser != null) Disposer.dispose(browser);
         browser = null;
-        closing.dispose();
+        if (closing != null) closing.dispose();
         callbacks.closed(this);
     }
 
