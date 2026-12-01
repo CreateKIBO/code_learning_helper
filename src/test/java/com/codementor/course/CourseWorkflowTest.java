@@ -1,12 +1,11 @@
 package com.codementor.course;
 
-import com.codementor.course.CourseLibrary.Course;
-import com.codementor.course.CourseLibrary.Exchange;
-import com.codementor.course.CourseLibrary.Lesson;
+import com.codementor.course.CourseData.Course;
 import com.codementor.course.CourseTutor.Task;
 import com.google.gson.JsonParser;
-import com.intellij.util.xmlb.XmlSerializer;
 import org.junit.jupiter.api.Test;
+
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -18,57 +17,41 @@ class CourseWorkflowTest {
 
     @Test
     void embeddedPlaybackPrefersCidAndUsesThePartForManualCourses() {
-        Lesson lesson = new Lesson(VIDEO, 71, 3, "Java");
         assertEquals("https://player.bilibili.com/player.html?bvid=" + VIDEO + "&cid=71&t=35&autoplay=1&danmaku=0",
-                BilibiliCourseSource.playerUrl(lesson, 35).toString());
-        lesson.cid = 0;
+                BilibiliCourseSource.playerUrl(VIDEO, 3, 71, 35).toString());
         assertEquals("https://player.bilibili.com/player.html?bvid=" + VIDEO + "&p=3&t=0&autoplay=1&danmaku=0",
-                BilibiliCourseSource.playerUrl(lesson, -1).toString());
-        lesson.video = VIDEO + "&bvid=other";
-        assertThrows(IllegalArgumentException.class, () -> BilibiliCourseSource.playerUrl(lesson, 0));
+                BilibiliCourseSource.playerUrl(VIDEO, 3, 0, -1).toString());
+        assertEquals("https://www.bilibili.com/video/" + VIDEO + "/?p=2&t=760",
+                BilibiliCourseSource.watchUrl(VIDEO, 2, 760).toString());
+        assertEquals("https://www.bilibili.com/video/" + VIDEO + "/?p=2", BilibiliCourseSource.watchUrl(VIDEO, 2, 0).toString());
+        assertThrows(IllegalArgumentException.class, () -> BilibiliCourseSource.playerUrl(VIDEO + "&bvid=other", 1, 0, 0));
+        assertThrows(IllegalArgumentException.class, () -> BilibiliCourseSource.watchUrl(VIDEO, 0, 0));
     }
 
     @Test
-    void refreshAndRestartKeepTheCorrectPartAndItsLearningState() throws Exception {
-        CourseLibrary library = new CourseLibrary();
-        Course course = library.addOrRefresh(twoParts());
-        Lesson exercise = course.lessons.get(1);
-        exercise.seconds = 760;
-        exercise.watched = true;
-        exercise.practicePath = "src/ArrayDemo.java";
-        exercise.practiceTarget = "ArrayDemo#printScores";
-        exercise.notes = "用 for 循环\n逐个访问数组元素";
-        exercise.assessment = "本次代码分析 · 1/2";
-        exercise.selfTest = "改为打印偶数位置的成绩";
-        exercise.selfTestResult = "答对了边界条件";
-        exercise.conversation.add(new Exchange("为什么从 0 开始？", "从第一个位置开始。"));
-        course.activeLesson = exercise.id();
-        library.getState().activeCourse = course.id;
+    void tutorRequestsUseTheSharedLessonMaterialAndItsRecentConversation() {
+        List<LessonContent.ExchangeView> turns = List.of(
+                new LessonContent.ExchangeView("1", "旧问题", "旧回答", "项目 A", 1),
+                new LessonContent.ExchangeView("2", "问 2", "答 2", "项目 A", 2),
+                new LessonContent.ExchangeView("3", "问 3", "答 3", "项目 B", 3),
+                new LessonContent.ExchangeView("4", "问 4", "答 4", "项目 B", 4),
+                new LessonContent.ExchangeView("5", "问 5", "答 5", "项目 A", 5));
+        var request = CourseTutor.request(Task.QUESTION, new CourseTutor.Material("数组", "用 for 循环", "[00:05] 下标",
+                turns, ""), null, "为什么从 0 开始？");
+        var data = JsonParser.parseString(request.data()).getAsJsonObject();
+        assertEquals("用 for 循环", data.get("notes").getAsString());
+        assertEquals(4, data.getAsJsonArray("recent_questions").size());
+        assertFalse(request.data().contains("旧问题"));
+        assertFalse(request.data().contains("项目 A"), "origins stay local");
+        assertTrue(request.material().contains("[00:05] 下标"));
+    }
 
-        Course refreshed = twoParts();
-        refreshed.lessons.get(1).title = "数组练习（更新）";
-        library.addOrRefresh(refreshed);
-        CourseLibrary reopened = new CourseLibrary();
-        reopened.loadState(XmlSerializer.deserialize(
-                XmlSerializer.serialize(library.getState()), CourseLibrary.LibraryState.class));
-
-        Course saved = reopened.getState().courses.get(0);
-        Lesson part = saved.lessons.get(1);
-        assertEquals(VIDEO, reopened.getState().activeCourse);
-        assertEquals(part.id(), saved.activeLesson);
-        assertEquals("数组练习（更新）", part.title);
-        assertEquals(760, part.seconds);
-        assertTrue(part.watched);
-        assertFalse(saved.lessons.get(0).watched);
-        assertEquals("src/ArrayDemo.java", part.practicePath);
-        assertEquals("ArrayDemo#printScores", part.practiceTarget);
-        assertEquals("用 for 循环\n逐个访问数组元素", part.notes);
-        assertEquals("本次代码分析 · 1/2", part.assessment);
-        assertEquals("改为打印偶数位置的成绩", part.selfTest);
-        assertEquals("答对了边界条件", part.selfTestResult);
-        assertEquals("为什么从 0 开始？", part.conversation.get(0).question);
-        assertEquals("https://www.bilibili.com/video/" + VIDEO + "/?p=2&t=760",
-                BilibiliCourseSource.watchUrl(part, part.seconds).toString());
+    @Test
+    void parsedCoursesCarryTheirPartsForTheSharedLibrary() throws Exception {
+        Course course = twoParts();
+        assertEquals(VIDEO, course.id);
+        assertEquals(List.of(VIDEO + ":1", VIDEO + ":2"), course.lessons.stream().map(CourseData.Lesson::id).toList());
+        assertEquals(12, course.lessons.get(1).cid);
     }
 
     @Test
@@ -83,7 +66,7 @@ class CourseWorkflowTest {
                 """).getAsJsonObject(), VIDEO);
         assertEquals("season:88", parsed.id);
         assertEquals("Java 基础", parsed.title);
-        assertEquals(java.util.List.of("变量", "数组", "练习", "对象"),
+        assertEquals(List.of("变量", "数组", "练习", "对象"),
                 parsed.lessons.stream().map(lesson -> lesson.title).toList());
         assertEquals(12, parsed.lessons.get(2).cid);
     }
@@ -131,7 +114,7 @@ class CourseWorkflowTest {
         Course course = BilibiliCourseSource.manualCourse("Java 入门",
                 "https://www.bilibili.com/video/" + VIDEO + "/?p=4", 200);
         assertEquals(200, course.lessons.size());
-        assertEquals(VIDEO + ":4", course.activeLesson);
+        assertEquals(VIDEO + ":4", course.resumeLesson);
         assertEquals(200, course.lessons.get(199).part);
         assertThrows(IllegalArgumentException.class, () -> BilibiliCourseSource.manualCourse(
                 "Java 入门", "https://www.bilibili.com.evil.example/video/" + VIDEO, 200));

@@ -68,8 +68,8 @@ intellijPlatform {
         changeNotes = """
             <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-01</h3>
             <ul>
-                <li>Fix the Windows course player size on scaled displays and when resizing the tool window.</li>
-                <li>Resume from a saved timestamp or revisit a cited clip, with an external browser option.</li>
+                <li>Course progress, notes, subtitles and tutor conversations are shared by all projects; exercise bindings and reports stay per project. Older workspaces migrate automatically.</li>
+                <li>New floating course player with Bilibili login, clean page mode, pinning, translucency, size presets, a notes pane and configurable shortcuts.</li>
             </ul>
         """.trimIndent()
 

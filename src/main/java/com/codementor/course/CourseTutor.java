@@ -20,12 +20,18 @@ public final class CourseTutor {
 
     private CourseTutor() {}
 
-    public static Request request(Task task, CourseLibrary.Lesson lesson,
-                                  ReviewContext context, String input) {
+    /**
+     * Shared lesson material captured for one request. The conversation is the shared course history;
+     * the Java context comes only from the requesting project.
+     */
+    public record Material(String lessonTitle, String notes, String subtitles,
+                           List<LessonContent.ExchangeView> conversation, String selfTest) {}
+
+    public static Request request(Task task, Material lesson, ReviewContext context, String input) {
         JsonObject data = new JsonObject();
-        data.addProperty("lesson", masked(lesson.title, 300));
-        String notes = masked(lesson.notes, 12_000);
-        String subtitles = masked(lesson.subtitles, 22_000);
+        data.addProperty("lesson", masked(lesson.lessonTitle(), 300));
+        String notes = masked(lesson.notes(), 12_000);
+        String subtitles = masked(lesson.subtitles(), 22_000);
         data.addProperty("notes", notes);
         data.addProperty("subtitles", subtitles);
         String code = context == null ? "" : PrivacyFilter.mask(context.getCode());
@@ -35,17 +41,17 @@ public final class CourseTutor {
         }
         if (task == Task.QUESTION) {
             JsonArray recent = new JsonArray();
-            int start = Math.max(0, lesson.conversation.size() - 4);
-            for (int i = start; i < lesson.conversation.size(); i++) {
-                CourseLibrary.Exchange exchange = lesson.conversation.get(i);
+            List<LessonContent.ExchangeView> turns = lesson.conversation();
+            for (int i = Math.max(0, turns.size() - 4); i < turns.size(); i++) {
+                LessonContent.ExchangeView exchange = turns.get(i);
                 JsonObject turn = new JsonObject();
-                turn.addProperty("question", masked(exchange.question, 1_000));
-                turn.addProperty("answer", masked(exchange.answer, 1_200));
+                turn.addProperty("question", masked(exchange.question(), 1_000));
+                turn.addProperty("answer", masked(exchange.answer(), 1_200));
                 recent.add(turn);
             }
             data.add("recent_questions", recent);
         }
-        if (task == Task.SELF_TEST) data.addProperty("self_test", masked(lesson.selfTest, 900));
+        if (task == Task.SELF_TEST) data.addProperty("self_test", masked(lesson.selfTest(), 900));
         data.addProperty("input", masked(input, 2_000));
         return new Request(task, data.toString(), code, notes + "\n\n" + subtitles);
     }

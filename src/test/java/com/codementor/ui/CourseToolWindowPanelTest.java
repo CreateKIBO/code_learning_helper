@@ -1,8 +1,13 @@
 package com.codementor.ui;
 
-import com.codementor.course.CourseLibrary;
-import com.intellij.testFramework.EdtTestUtil;
+import com.codementor.course.CourseData;
+import com.codementor.course.CourseLibraryCore;
+import com.codementor.course.ProjectCourseState;
+import com.codementor.course.SharedCourseLibrary;
+import com.codementor.player.CoursePlayerService;
+import com.codementor.player.PlayerTestSupport;
 import com.intellij.testFramework.LightPlatformTestCase;
+import com.intellij.testFramework.PlatformTestUtil;
 
 import javax.swing.JButton;
 import javax.swing.JComboBox;
@@ -10,101 +15,118 @@ import javax.swing.JTextArea;
 import java.awt.Component;
 import java.awt.Container;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 public class CourseToolWindowPanelTest extends LightPlatformTestCase {
-    public void testDraftFollowsSelectedLessonAndCanBeCleared() throws Throwable {
-        EdtTestUtil.runInEdtAndWait(() -> {
-            CourseLibrary library = getProject().getService(CourseLibrary.class);
-            var saved = library.getState();
-            library.loadState(new CourseLibrary.LibraryState());
-            var course = new CourseLibrary.Course();
-            course.id = "java";
-            course.lessons.add(new CourseLibrary.Lesson("BV", 1, 1, "数组"));
-            course.lessons.add(new CourseLibrary.Lesson("BV", 2, 2, "循环"));
-            library.addOrRefresh(course);
-            var panel = new CourseToolWindowPanel(getProject());
-            try {
-                var lessons = (JComboBox<?>) named(panel, "课节目录");
-                var question = (JTextArea) named(panel, "向跟课导师提问");
-                assertNotNull(lessons);
-                assertNotNull(question);
-                question.setText("下标为什么从 0 开始？");
-                lessons.setSelectedIndex(1);
-                assertEquals("", question.getText());
-                question.setText("循环何时结束？");
-                lessons.setSelectedIndex(0);
-                assertEquals("下标为什么从 0 开始？", question.getText());
-                question.setText("");
-                lessons.setSelectedIndex(1);
-                assertEquals("循环何时结束？", question.getText());
-                lessons.setSelectedIndex(0);
-                assertEquals("", question.getText());
-            } finally {
-                panel.dispose();
-                library.loadState(saved);
-            }
-        });
+    private static final String VIDEO = "BV12J41137hu";
+    private CourseLibraryCore library;
+    private CoursePlayerService player;
+    private Object host;
+    private String courseId;
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        library = SharedCourseLibrary.getInstance();
+        library.whenLoaded().get(10, TimeUnit.SECONDS);
+        player = CoursePlayerService.getInstance();
+        host = PlayerTestSupport.installFakeHost(player);
+        courseId = "season:" + UUID.randomUUID();
+        var course = new CourseData.Course(courseId, "JavaWeb");
+        course.lessons.add(new CourseData.Lesson(VIDEO, 10, 1, "数组"));
+        course.lessons.add(new CourseData.Lesson(VIDEO, 11, 2, "循环"));
+        library.importCourse(course);
+        library.recordResume(courseId, VIDEO + ":2", 1_120);
+        ProjectCourseState.getInstance(getProject()).setActiveCourseId(courseId);
     }
 
-    public void testOpenSeekCollapseAndSwitchPreserveStudyPosition() throws Throwable {
-        EdtTestUtil.runInEdtAndWait(() -> {
-            var library = getProject().getService(CourseLibrary.class);
-            var saved = library.getState();
-            library.loadState(new CourseLibrary.LibraryState());
-            var course = new CourseLibrary.Course();
-            course.id = "java";
-            var first = new CourseLibrary.Lesson("BV12J41137hu", 10, 1, "数组");
-            first.seconds = 760;
-            first.assessment = "课程依据  [00:35] 数组下标";
-            course.lessons.add(first);
-            course.lessons.add(new CourseLibrary.Lesson("BV12J41137hu", 11, 2, "循环"));
-            library.addOrRefresh(course);
-            var panel = new CourseToolWindowPanel(getProject());
-            try {
-                var resume = (JButton) named(panel, "继续看");
-                assertNull(named(panel, "收起视频"));
-                resume.doClick();
-                var close = (JButton) named(panel, "收起视频");
-                assertNotNull(close);
-                assertNotNull(named(panel, "在浏览器打开"));
-                assertNotNull(named(panel, "向跟课导师提问"));
-                ((JButton) named(panel, "回看课程依据")).doClick();
-                assertEquals(760, first.seconds);
-                assertSame(close, named(panel, "收起视频"));
-                close.doClick();
-                assertNull(named(panel, "收起视频"));
-                resume.doClick();
-                ((JComboBox<?>) named(panel, "课节目录")).setSelectedIndex(1);
-                assertNull(named(panel, "收起视频"));
-                assertEquals(760, first.seconds);
-                resume.doClick();
-                panel.dispose();
-                assertNull(named(panel, "收起视频"));
-            } finally {
-                panel.dispose();
-                library.loadState(saved);
-            }
-        });
-    }
-
-    private static Component named(Container parent, String name) {
-        for (Component child : parent.getComponents()) {
-            var accessible = child.getAccessibleContext();
-            if (accessible != null && name.equals(accessible.getAccessibleName())) return child;
-            if (child instanceof Container container) {
-                Component found = named(container, name);
-                if (found != null) return found;
-            }
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            PlayerTestSupport.restoreDefaultHost(player);
+            library.remove(courseId);
+            library.flush().get(10, TimeUnit.SECONDS);
+            ProjectCourseState.getInstance(getProject()).removeCourse(courseId);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        } finally {
+            super.tearDown();
         }
-        return null;
     }
 
-    public void testOriginalPageKeepsTopLevelNavigationOnSelectedVideo() {
-        var page = java.net.URI.create("https://www.bilibili.com/video/BV12J41137hu/?p=2&t=35");
-        assertTrue(WindowsVideoCanvas.sameCoursePage(page, "https://www.bilibili.com/video/BV12J41137hu?p=2"));
-        for (var target : List.of("https://www.bilibili.com.evil.invalid/video/BV12J41137hu/",
-                "https://www.bilibili.com/video/BV17F411T7Ao/", "file:///tmp/x", "invalid url")) {
-            assertFalse(WindowsVideoCanvas.sameCoursePage(page, target));
+    public void testDraftFollowsSelectedLessonAndCanBeCleared() throws Exception {
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var lessons = (JComboBox<?>) named(panel, "课节目录");
+            var question = (JTextArea) named(panel, "向跟课导师提问");
+            assertEquals("resume lesson is shown first", 1, lessons.getSelectedIndex());
+            lessons.setSelectedIndex(0);
+            question.setText("下标为什么从 0 开始？");
+            lessons.setSelectedIndex(1);
+            assertEquals("", question.getText());
+            question.setText("循环何时结束？");
+            lessons.setSelectedIndex(0);
+            assertEquals("下标为什么从 0 开始？", question.getText());
+            question.setText("");
+            lessons.setSelectedIndex(1);
+            assertEquals("循环何时结束？", question.getText());
+            lessons.setSelectedIndex(0);
+            assertEquals("", question.getText());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    public void testSharedNotesAppearAndBrowsingNeverInterruptsPlayback() throws Exception {
+        library.updateNotes(courseId, VIDEO + ":2", "来自项目 A 的笔记").get(5, TimeUnit.SECONDS).durable().get(5, TimeUnit.SECONDS);
+        var first = new CourseToolWindowPanel(getProject());
+        var second = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var notes = (JTextArea) named(first, "本集笔记");
+            assertEquals("来自项目 A 的笔记", notes.getText());
+
+            ((JButton) named(first, "继续学习")).doClick();
+            settle();
+            assertEquals(List.of(VIDEO + ":2@1120:load"), PlayerTestSupport.openedLessons(host));
+
+            // Browsing in another panel changes only that panel.
+            ((JComboBox<?>) named(second, "课节目录")).setSelectedIndex(0);
+            settle();
+            assertEquals(1, PlayerTestSupport.openedLessons(host).size());
+
+            // Closing the panel that started playback leaves the IDE-wide player running.
+            first.dispose();
+            settle();
+            assertFalse(PlayerTestSupport.closed(host));
+            assertTrue(player.isOpen());
+        } finally {
+            first.dispose();
+            second.dispose();
+        }
+    }
+
+    public void testNotesTypedInTheTabAreSavedToTheSharedLibrary() throws Exception {
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var notes = (JTextArea) named(panel, "本集笔记");
+            notes.setText("for 循环的边界");
+            ((JComboBox<?>) named(panel, "课节目录")).setSelectedIndex(0);
+            settle();
+            library.flush().get(5, TimeUnit.SECONDS);
+            assertEquals("switching lessons saves pending notes", "for 循环的边界",
+                    library.content(courseId, VIDEO + ":2").get(5, TimeUnit.SECONDS).notes());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    public void testRemovalWarningExplainsWhatIsDeleted() {
+        String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
+        for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {
+            assertTrue(part, warning.contains(part));
         }
     }
 
@@ -132,5 +154,24 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
                         new CourseToolWindowPanel.EvidenceClip(222, "循环条件")),
                 CourseToolWindowPanel.evidenceClips(report));
         assertTrue(CourseToolWindowPanel.evidenceClips("只有课程笔记").isEmpty());
+    }
+
+    private void settle() throws Exception {
+        for (int i = 0; i < 5; i++) {
+            library.flush().get(5, TimeUnit.SECONDS);
+            PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        }
+    }
+
+    private static Component named(Container parent, String name) {
+        for (Component child : parent.getComponents()) {
+            var accessible = child.getAccessibleContext();
+            if (accessible != null && name.equals(accessible.getAccessibleName())) return child;
+            if (child instanceof Container container) {
+                Component found = named(container, name);
+                if (found != null) return found;
+            }
+        }
+        return null;
     }
 }

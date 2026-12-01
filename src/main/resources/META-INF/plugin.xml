@@ -31,6 +31,9 @@
 
     <!-- ============ 扩展点注册 ============ -->
     <extensions defaultExtensionNs="com.intellij">
+        <!-- 首次打开旧项目时把工作区课程记录迁入共享课程库（可重试）。 -->
+        <postStartupActivity implementation="com.codementor.course.MigrateCourseLibraryActivity"/>
+
         <!-- 教练侧栏 Tool Window -->
         <toolWindow id="CodeMentor"
                     anchor="right"
@@ -77,10 +80,47 @@
                 description="针对选中的代码或当前方法向导师提一个具体问题">
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
         </action>
+
+        <!-- 全局课程播放器。默认快捷键已核对 IDEA 241 默认键位与内置插件，均可在 Keymap 中修改。 -->
+        <group id="CodeMentor.PlayerActions" text="CodeMentor 课程播放器" popup="true">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+            <action id="CodeMentor.Player.TogglePlay"
+                    class="com.codementor.player.PlayerActions$TogglePlay"
+                    text="课程播放器：播放/暂停"
+                    description="播放或暂停浮动课程播放器">
+                <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift K"/>
+            </action>
+            <action id="CodeMentor.Player.SeekBack"
+                    class="com.codementor.player.PlayerActions$SeekBack"
+                    text="课程播放器：后退 5 秒"
+                    description="课程视频后退 5 秒">
+                <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift COMMA"/>
+            </action>
+            <action id="CodeMentor.Player.SeekForward"
+                    class="com.codementor.player.PlayerActions$SeekForward"
+                    text="课程播放器：前进 5 秒"
+                    description="课程视频前进 5 秒">
+                <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift PERIOD"/>
+            </action>
+            <action id="CodeMentor.Player.ToggleNotes"
+                    class="com.codementor.player.PlayerActions$ToggleNotes"
+                    text="课程播放器：显示/隐藏笔记"
+                    description="展开或收起浮动播放器里的笔记">
+                <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift M"/>
+            </action>
+            <action id="CodeMentor.Player.ToggleWindow"
+                    class="com.codementor.player.PlayerActions$ToggleWindow"
+                    text="课程播放器：隐藏/显示窗口"
+                    description="隐藏或显示浮动课程播放器">
+                <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift O"/>
+            </action>
+        </group>
     </actions>
 
     <applicationListeners>
         <listener class="com.codementor.action.SaveReviewListener"
                   topic="com.intellij.openapi.fileEditor.FileDocumentManagerListener"/>
+        <listener class="com.codementor.player.PlayerLifecycleListener"
+                  topic="com.intellij.ide.AppLifecycleListener"/>
     </applicationListeners>
 </idea-plugin>

@@ -1,0 +1,879 @@
+package com.codementor.course;
+
+import com.codementor.course.CourseData.Catalog;
+import com.codementor.course.CourseData.Course;
+import com.codementor.course.CourseData.CourseView;
+import com.codementor.course.CourseData.Lesson;
+import com.codementor.course.CourseData.Migration;
+import com.codementor.course.CourseData.ResumeChoice;
+import com.codementor.course.CourseData.ResumeChoiceView;
+import com.codementor.course.CourseData.ResumeOption;
+import com.codementor.course.CourseData.ResumeOptionView;
+import com.codementor.course.CourseData.Tombstone;
+import com.codementor.course.LegacyCourseLibrary.SnapshotCourse;
+import com.codementor.course.LegacyCourseLibrary.SnapshotExchange;
+import com.codementor.course.LegacyCourseLibrary.SnapshotLesson;
+import com.codementor.course.LessonContent.Alternate;
+import com.codementor.course.LessonContent.Exchange;
+import com.codementor.course.LessonContent.Kind;
+import com.codementor.course.LessonContent.Snapshot;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonParseException;
+import com.google.gson.reflect.TypeToken;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
+import java.util.function.Consumer;
+import java.util.function.LongSupplier;
+
+/**
+ * Application-wide course library without IntelliJ dependencies.
+ *
+ * <p>Threading: public methods may be called from any thread. In-memory state is guarded by one lock;
+ * all disk reads and writes run on {@code io}, a single-threaded FIFO executor, and every write is
+ * enqueued while the lock is held so the queue order equals the order in which changes were accepted.
+ * Listener callbacks are delivered through {@code notifier} (the EDT inside the IDE).
+ */
+public final class CourseLibraryCore {
+    public enum MigrationStatus { MIGRATED, ALREADY_DONE, FAILED }
+
+    public record MigrationResult(MigrationStatus status, Set<String> courseIds, Set<String> skippedDeleted,
+                                  Map<String, String> renamed, Throwable error) {}
+
+    public interface Listener {
+        default void catalogChanged() {}
+
+        default void contentChanged(Snapshot snapshot) {}
+    }
+
+    /** A notes/material change accepted in memory; {@code durable} completes after the files are replaced. */
+    public record Accepted(Snapshot snapshot, CompletableFuture<Snapshot> durable) {}
+
+    private enum Part { NOTES, SUBTITLES, CONVERSATION, VERSIONS }
+
+    private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+
+    private final Object lock = new Object();
+    private final CourseStore store;
+    private final Executor io;
+    private final Executor notifier;
+    private final LongSupplier clock;
+    private final Consumer<Throwable> errors;
+    private final List<Listener> listeners = new CopyOnWriteArrayList<>();
+    private final CompletableFuture<Void> loaded = new CompletableFuture<>();
+    private final Map<String, LessonContent> contents = new HashMap<>();
+    private final Map<String, CompletableFuture<Snapshot>> loading = new HashMap<>();
+
+    // Guarded by lock.
+    private Catalog catalog = new Catalog();
+    private long sequence;
+    private long removals;
+
+    public CourseLibraryCore(Path root, Executor io, Executor notifier, LongSupplier clock, Consumer<Throwable> errors) {
+        this.store = new CourseStore(root);
+        this.io = io;
+        this.notifier = notifier;
+        this.clock = clock;
+        this.errors = errors;
+    }
+
+    public Path root() { return store.root(); }
+
+    // ------------------------------------------------------------------ loading and listeners
+
+    public CompletableFuture<Void> load() {
+        io.execute(() -> {
+            try {
+                Catalog read = readCatalog();
+                synchronized (lock) {
+                    catalog = read;
+                }
+                loaded.complete(null);
+                fireCatalog();
+            } catch (Throwable error) {
+                loaded.completeExceptionally(error);
+                errors.accept(error);
+            }
+        });
+        return loaded;
+    }
+
+    public CompletableFuture<Void> whenLoaded() { return loaded; }
+
+    public boolean isLoaded() { return loaded.isDone() && !loaded.isCompletedExceptionally(); }
+
+    private Catalog readCatalog() throws IOException {
+        Path file = store.catalog();
+        String text = store.read(file);
+        if (text == null) return new Catalog();
+        try {
+            Catalog parsed = GSON.fromJson(text, Catalog.class);
+            if (parsed == null) throw new JsonParseException("empty");
+            parsed.normalize();
+            return parsed;
+        } catch (JsonParseException | IllegalStateException error) {
+            // Never overwrite the only copy: keep it next to a fresh catalogue for manual recovery.
+            Path kept = store.quarantine(file);
+            errors.accept(new IOException("Course catalogue was unreadable and was moved to " + kept.getFileName(), error));
+            return new Catalog();
+        }
+    }
+
+    public void addListener(Listener listener) { listeners.add(listener); }
+
+    public void removeListener(Listener listener) { listeners.remove(listener); }
+
+    private void fireCatalog() {
+        notifier.execute(() -> listeners.forEach(Listener::catalogChanged));
+    }
+
+    private void fireContent(Snapshot snapshot) {
+        notifier.execute(() -> listeners.forEach(listener -> listener.contentChanged(snapshot)));
+    }
+
+    /** Completes after every write accepted before this call has finished. */
+    public CompletableFuture<Void> flush() {
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        io.execute(() -> done.complete(null));
+        return done;
+    }
+
+    // ------------------------------------------------------------------ catalogue reads
+
+    public List<CourseView> courses() {
+        synchronized (lock) {
+            return catalog.courses.stream().map(CourseView::of).toList();
+        }
+    }
+
+    public CourseView course(String courseId) {
+        synchronized (lock) {
+            Course course = find(courseId);
+            return course == null ? null : CourseView.of(course);
+        }
+    }
+
+    /** Resolves a current ID or an alias recorded by migration. */
+    public String canonicalId(String courseId) {
+        synchronized (lock) {
+            Course course = findWithAlias(courseId);
+            return course == null ? null : course.id;
+        }
+    }
+
+    public long deletedAt(String courseId) {
+        synchronized (lock) {
+            for (Tombstone tombstone : catalog.tombstones) {
+                if (tombstone.courseId.equals(courseId)) return tombstone.deletedAt;
+            }
+            return 0;
+        }
+    }
+
+    public Map<String, Long> tombstones() {
+        synchronized (lock) {
+            Map<String, Long> result = new HashMap<>();
+            for (Tombstone tombstone : catalog.tombstones) result.put(tombstone.courseId, tombstone.deletedAt);
+            return result;
+        }
+    }
+
+    public boolean isMigrated(String projectKey) {
+        synchronized (lock) {
+            return catalog.migrations.stream().anyMatch(item -> item.projectKey.equals(projectKey));
+        }
+    }
+
+    public List<ResumeChoiceView> resumeChoices() {
+        synchronized (lock) {
+            List<ResumeChoiceView> result = new ArrayList<>();
+            for (ResumeChoice choice : catalog.resumeChoices) {
+                Course course = find(choice.courseId);
+                if (course == null || choice.options.size() < 2) continue;
+                result.add(new ResumeChoiceView(course.id, course.title, choice.options.stream()
+                        .map(option -> new ResumeOptionView(option.lessonId, option.lessonTitle, option.seconds, option.origin))
+                        .toList()));
+            }
+            return result;
+        }
+    }
+
+    private Course find(String courseId) {
+        for (Course course : catalog.courses) if (course.id.equals(courseId)) return course;
+        return null;
+    }
+
+    private Course findWithAlias(String courseId) {
+        Course course = find(courseId);
+        if (course != null) return course;
+        for (Course item : catalog.courses) if (item.aliases.contains(courseId)) return item;
+        return null;
+    }
+
+    // ------------------------------------------------------------------ catalogue mutations
+
+    /**
+     * Adds a course or refreshes one with the same identity, keeping local progress and lessons that the
+     * source no longer lists. A manual course whose ID is taken by a renamed course gets a new ID, so two
+     * unrelated courses never merge because one of them happens to share the other's former title.
+     */
+    public CourseView importCourse(Course imported) {
+        if (imported.id == null || imported.id.isBlank() || imported.lessons.isEmpty()) {
+            throw new IllegalArgumentException("课程目录为空。");
+        }
+        synchronized (lock) {
+            requireLoaded();
+            imported.normalize();
+            Course existing = findWithAlias(imported.id);
+            if (existing != null && CourseIds.isManual(imported.id) && existing.customTitle
+                    && !existing.title.equals(imported.title)) {
+                imported.id = imported.id + "#" + UUID.randomUUID().toString().substring(0, 8);
+                existing = null;
+            }
+            Course result;
+            if (existing == null) {
+                result = imported;
+                if (result.resumeLesson.isBlank() || result.lesson(result.resumeLesson) == null) result.resumeLesson = "";
+                result.resumeFromLegacy = false;
+                catalog.courses.add(result);
+            } else {
+                refresh(existing, imported);
+                result = existing;
+            }
+            writeCatalog();
+            fireCatalog();
+            return CourseView.of(result);
+        }
+    }
+
+    private static void refresh(Course existing, Course imported) {
+        Map<String, Lesson> byId = new LinkedHashMap<>();
+        for (Lesson lesson : existing.lessons) byId.put(lesson.id(), lesson);
+        List<Lesson> merged = new ArrayList<>();
+        for (Lesson lesson : imported.lessons) {
+            Lesson previous = byId.remove(lesson.id());
+            if (previous == null) {
+                merged.add(lesson);
+            } else {
+                if (!lesson.title.isBlank()) previous.title = lesson.title;
+                if (lesson.cid > 0) previous.cid = lesson.cid;
+                merged.add(previous);
+            }
+        }
+        // A removed or unavailable video can still have useful local learning records.
+        merged.addAll(byId.values());
+        existing.lessons = merged;
+        if (!existing.customTitle && !imported.title.isBlank()) existing.title = imported.title;
+        if (existing.resumeLesson.isBlank() && !imported.resumeLesson.isBlank()) existing.resumeLesson = imported.resumeLesson;
+    }
+
+    public void rename(String courseId, String title) {
+        String clean = title == null ? "" : title.strip();
+        if (clean.isEmpty() || clean.length() > 150) throw new IllegalArgumentException("请输入 1 至 150 字的课程名称。");
+        mutateCatalog(courseId, course -> {
+            course.title = clean;
+            course.customTitle = true;
+            return true;
+        });
+    }
+
+    /**
+     * Removes the course with its progress, notes, subtitles and conversations. A tombstone keeps older
+     * workspaces from bringing it back during migration and lets projects drop their exercise records.
+     */
+    public boolean remove(String courseId) {
+        synchronized (lock) {
+            requireLoaded();
+            Course course = find(courseId);
+            if (course == null) return false;
+            catalog.courses.remove(course);
+            catalog.resumeChoices.removeIf(choice -> choice.courseId.equals(courseId));
+            long now = clock.getAsLong();
+            for (String id : idsOf(course)) {
+                catalog.tombstones.removeIf(item -> item.courseId.equals(id));
+                catalog.tombstones.add(new Tombstone(id, now));
+            }
+            String prefix = courseId + "\u0000";
+            contents.keySet().removeIf(key -> key.startsWith(prefix));
+            removals++;
+            writeCatalog();
+            io.execute(() -> {
+                try {
+                    store.deleteCourse(courseId);
+                } catch (IOException error) {
+                    errors.accept(error);
+                }
+            });
+            fireCatalog();
+            return true;
+        }
+    }
+
+    private static List<String> idsOf(Course course) {
+        List<String> ids = new ArrayList<>();
+        ids.add(course.id);
+        ids.addAll(course.aliases);
+        return ids;
+    }
+
+    public void setWatched(String courseId, String lessonId, boolean watched) {
+        mutateCatalog(courseId, course -> {
+            Lesson lesson = course.lesson(lessonId);
+            if (lesson == null || lesson.watched == watched) return false;
+            lesson.watched = watched;
+            return true;
+        });
+    }
+
+    public int markEarlierWatched(String courseId, String lessonId) {
+        int[] count = {0};
+        mutateCatalog(courseId, course -> {
+            for (Lesson lesson : course.lessons) {
+                if (lesson.id().equals(lessonId)) break;
+                if (!lesson.watched) lesson.watched = true;
+                count[0]++;
+            }
+            return count[0] > 0;
+        });
+        return count[0];
+    }
+
+    public void setCid(String courseId, String lessonId, long cid) {
+        if (cid <= 0) return;
+        mutateCatalog(courseId, course -> {
+            Lesson lesson = course.lesson(lessonId);
+            if (lesson == null || lesson.cid == cid) return false;
+            lesson.cid = cid;
+            return true;
+        });
+    }
+
+    /** Records the learner's own resume point (manual entry or playback). Newer than any legacy record. */
+    public void recordResume(String courseId, String lessonId, int seconds) {
+        if (seconds < 0) return;
+        mutateCatalog(courseId, course -> {
+            Lesson lesson = course.lesson(lessonId);
+            if (lesson == null) return false;
+            boolean changed = lesson.seconds != seconds || !course.resumeLesson.equals(lessonId) || course.resumeFromLegacy;
+            lesson.seconds = seconds;
+            course.resumeLesson = lessonId;
+            course.resumeFromLegacy = false;
+            course.resumeOrigin = "";
+            // Playing on resolves a pending legacy choice in favour of the newer position.
+            changed |= catalog.resumeChoices.removeIf(choice -> choice.courseId.equals(courseId));
+            return changed;
+        });
+    }
+
+    public void resolveResumeChoice(String courseId, String lessonId, int seconds) {
+        mutateCatalog(courseId, course -> {
+            Lesson lesson = course.lesson(lessonId);
+            if (lesson != null) {
+                lesson.seconds = Math.max(0, seconds);
+                course.resumeLesson = lessonId;
+            }
+            course.resumeFromLegacy = false;
+            catalog.resumeChoices.removeIf(choice -> choice.courseId.equals(courseId));
+            return true;
+        });
+    }
+
+    private void mutateCatalog(String courseId, java.util.function.Predicate<Course> change) {
+        synchronized (lock) {
+            requireLoaded();
+            Course course = find(courseId);
+            if (course == null) throw new IllegalStateException("课程已被移除。");
+            if (!change.test(course)) return;
+            writeCatalog();
+            fireCatalog();
+        }
+    }
+
+    private void requireLoaded() {
+        if (!isLoaded()) throw new IllegalStateException("课程库仍在加载。");
+    }
+
+    /** Must hold the lock: snapshots the catalogue and enqueues its write in acceptance order. */
+    private CompletableFuture<Void> writeCatalog() {
+        long seq = ++sequence;
+        String json = GSON.toJson(catalog);
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        io.execute(() -> {
+            try {
+                store.write(store.catalog(), json, seq);
+                done.complete(null);
+            } catch (Throwable error) {
+                errors.accept(error);
+                done.completeExceptionally(error);
+            }
+        });
+        return done;
+    }
+
+    // ------------------------------------------------------------------ lesson content
+
+    private static String key(String courseId, String lessonId) {
+        return courseId + "\u0000" + lessonId;
+    }
+
+    public Snapshot cachedContent(String courseId, String lessonId) {
+        synchronized (lock) {
+            LessonContent content = contents.get(key(courseId, lessonId));
+            return content == null ? null : content.snapshot(courseId, lessonId);
+        }
+    }
+
+    /** Loads a lesson's material on the storage thread; completes immediately when it is cached. */
+    public CompletableFuture<Snapshot> content(String courseId, String lessonId) {
+        String key = key(courseId, lessonId);
+        synchronized (lock) {
+            LessonContent cached = contents.get(key);
+            if (cached != null) return CompletableFuture.completedFuture(cached.snapshot(courseId, lessonId));
+            CompletableFuture<Snapshot> pending = loading.get(key);
+            if (pending != null) return pending;
+            CompletableFuture<Snapshot> future = new CompletableFuture<>();
+            loading.put(key, future);
+            long removalMark = removals;
+            io.execute(() -> {
+                try {
+                    LessonContent read = readContent(courseId, lessonId);
+                    Snapshot snapshot;
+                    synchronized (lock) {
+                        loading.remove(key);
+                        LessonContent current = contents.get(key);
+                        if (current == null) {
+                            current = read;
+                            // A course removed while this read waited must not be resurrected by the cache.
+                            if (removals == removalMark && find(courseId) != null) contents.put(key, read);
+                        }
+                        snapshot = current.snapshot(courseId, lessonId);
+                    }
+                    future.complete(snapshot);
+                } catch (Throwable error) {
+                    synchronized (lock) {
+                        loading.remove(key);
+                    }
+                    future.completeExceptionally(error);
+                }
+            });
+            return future;
+        }
+    }
+
+    private LessonContent readContent(String courseId, String lessonId) throws IOException {
+        LessonContent content = new LessonContent();
+        String notes = store.read(store.lessonFile(courseId, lessonId, CourseStore.NOTES));
+        String subtitles = store.read(store.lessonFile(courseId, lessonId, CourseStore.SUBTITLES));
+        content.notes = notes == null ? "" : notes;
+        content.subtitles = subtitles == null ? "" : subtitles;
+        Path conversationFile = store.lessonFile(courseId, lessonId, CourseStore.CONVERSATION);
+        String conversation = store.read(conversationFile);
+        if (conversation != null) {
+            try {
+                content.conversation = LessonContent.normalizeConversation(
+                        GSON.fromJson(conversation, new TypeToken<List<Exchange>>() {}.getType()));
+            } catch (JsonParseException | IllegalStateException unreadable) {
+                errors.accept(new IOException("Conversation file was unreadable and was moved to "
+                        + store.quarantine(conversationFile).getFileName(), unreadable));
+            }
+        }
+        Path versionsFile = store.lessonFile(courseId, lessonId, CourseStore.VERSIONS);
+        String versions = store.read(versionsFile);
+        if (versions != null) {
+            try {
+                LessonContent.Versions parsed = GSON.fromJson(versions, LessonContent.Versions.class);
+                if (parsed != null) {
+                    parsed.normalize();
+                    content.versions = parsed;
+                }
+            } catch (JsonParseException | IllegalStateException unreadable) {
+                errors.accept(new IOException("Versions file was unreadable and was moved to "
+                        + store.quarantine(versionsFile).getFileName(), unreadable));
+            }
+        }
+        return content;
+    }
+
+    public CompletableFuture<Accepted> updateNotes(String courseId, String lessonId, String text) {
+        if (text.length() > BilibiliCourseSource.MAX_MATERIAL_CHARS) {
+            return CompletableFuture.failedFuture(new IllegalArgumentException(
+                    "笔记最多可保存 " + BilibiliCourseSource.MAX_MATERIAL_CHARS + " 字。"));
+        }
+        return mutateContent(courseId, lessonId, content -> {
+            if (content.notes.equals(text)) return EnumSet.noneOf(Part.class);
+            content.notes = text;
+            return EnumSet.of(Part.NOTES);
+        });
+    }
+
+    public CompletableFuture<Accepted> updateSubtitles(String courseId, String lessonId, String text) {
+        return mutateContent(courseId, lessonId, content -> {
+            if (content.subtitles.equals(text)) return EnumSet.noneOf(Part.class);
+            content.subtitles = text;
+            return EnumSet.of(Part.SUBTITLES);
+        });
+    }
+
+    public CompletableFuture<Accepted> appendExchange(String courseId, String lessonId, String question,
+                                                       String answer, String origin) {
+        return mutateContent(courseId, lessonId, content -> {
+            content.conversation.add(new Exchange(UUID.randomUUID().toString(), question, answer, origin, clock.getAsLong()));
+            return EnumSet.of(Part.CONVERSATION);
+        });
+    }
+
+    /** Makes a preserved version current; the replaced text is kept as a version in its place. */
+    public CompletableFuture<Accepted> adoptAlternate(String courseId, String lessonId, Kind kind, String origin, String text) {
+        return mutateContent(courseId, lessonId, content -> {
+            Alternate chosen = findAlternate(content, kind, origin, text);
+            if (chosen == null) return EnumSet.noneOf(Part.class);
+            content.versions.alternates.remove(chosen);
+            long now = clock.getAsLong();
+            if (kind == Kind.NOTES) {
+                if (!content.notes.isBlank()) {
+                    content.versions.alternates.add(new Alternate(Kind.NOTES, labelled(content.versions.notesOrigin), content.notes, now));
+                }
+                content.notes = chosen.text;
+                content.versions.notesOrigin = chosen.origin;
+                return EnumSet.of(Part.NOTES, Part.VERSIONS);
+            }
+            if (!content.subtitles.isBlank()) {
+                content.versions.alternates.add(new Alternate(Kind.SUBTITLES, "替换前的字幕", content.subtitles, now));
+            }
+            content.subtitles = chosen.text;
+            return EnumSet.of(Part.SUBTITLES, Part.VERSIONS);
+        });
+    }
+
+    public CompletableFuture<Accepted> dismissAlternate(String courseId, String lessonId, Kind kind, String origin, String text) {
+        return mutateContent(courseId, lessonId, content -> {
+            Alternate chosen = findAlternate(content, kind, origin, text);
+            if (chosen == null) return EnumSet.noneOf(Part.class);
+            content.versions.alternates.remove(chosen);
+            return EnumSet.of(Part.VERSIONS);
+        });
+    }
+
+    private static String labelled(String origin) {
+        return origin == null || origin.isBlank() ? "之前的当前版本" : origin;
+    }
+
+    private static Alternate findAlternate(LessonContent content, Kind kind, String origin, String text) {
+        for (Alternate item : content.versions.alternates) {
+            if (item.kind == kind && item.origin.equals(origin) && item.text.equals(text)) return item;
+        }
+        return null;
+    }
+
+    private CompletableFuture<Accepted> mutateContent(String courseId, String lessonId,
+                                                      java.util.function.Function<LessonContent, Set<Part>> change) {
+        return content(courseId, lessonId).thenApply(ignored -> {
+            synchronized (lock) {
+                Course course = find(courseId);
+                Lesson lesson = course == null ? null : course.lesson(lessonId);
+                LessonContent content = contents.get(key(courseId, lessonId));
+                if (lesson == null || content == null) throw new IllegalStateException("这一集已从课程库移除。");
+                Set<Part> parts = change.apply(content);
+                Snapshot snapshot;
+                CompletableFuture<Snapshot> durable;
+                if (parts.isEmpty()) {
+                    snapshot = content.snapshot(courseId, lessonId);
+                    durable = flush().thenApply(done -> snapshot);
+                    return new Accepted(snapshot, durable);
+                }
+                content.revision++;
+                snapshot = content.snapshot(courseId, lessonId);
+                durable = writeContent(courseId, lessonId, content, parts).thenApply(done -> snapshot);
+                if (parts.contains(Part.NOTES) || parts.contains(Part.SUBTITLES)) {
+                    String hash = CourseIds.materialHash(content.notes, content.subtitles);
+                    if (!hash.equals(lesson.materialHash)) {
+                        lesson.materialHash = hash;
+                        writeCatalog();
+                        fireCatalog();
+                    }
+                }
+                fireContent(snapshot);
+                return new Accepted(snapshot, durable);
+            }
+        });
+    }
+
+    /** Must hold the lock. */
+    private CompletableFuture<Void> writeContent(String courseId, String lessonId, LessonContent content, Set<Part> parts) {
+        Map<Path, String> files = contentFiles(courseId, lessonId, content, parts);
+        long seq = ++sequence;
+        CompletableFuture<Void> done = new CompletableFuture<>();
+        io.execute(() -> {
+            try {
+                for (var file : files.entrySet()) store.write(file.getKey(), file.getValue(), seq);
+                done.complete(null);
+            } catch (Throwable error) {
+                errors.accept(error);
+                done.completeExceptionally(error);
+            }
+        });
+        return done;
+    }
+
+    private Map<Path, String> contentFiles(String courseId, String lessonId, LessonContent content, Set<Part> parts) {
+        Map<Path, String> files = new LinkedHashMap<>();
+        for (Part part : parts) {
+            switch (part) {
+                case NOTES -> files.put(store.lessonFile(courseId, lessonId, CourseStore.NOTES), content.notes);
+                case SUBTITLES -> files.put(store.lessonFile(courseId, lessonId, CourseStore.SUBTITLES), content.subtitles);
+                case CONVERSATION -> files.put(store.lessonFile(courseId, lessonId, CourseStore.CONVERSATION),
+                        GSON.toJson(content.conversation));
+                case VERSIONS -> files.put(store.lessonFile(courseId, lessonId, CourseStore.VERSIONS),
+                        GSON.toJson(content.versions));
+            }
+        }
+        return files;
+    }
+
+    // ------------------------------------------------------------------ legacy migration
+
+    /**
+     * Merges one pre-1.6 workspace into the shared library. Runs entirely on the storage thread so that
+     * concurrent project openings are serialised. The journal entry is written in the same atomic catalogue
+     * replacement as the merged catalogue, after every content file it depends on has been replaced, so a
+     * crash at any point leaves the project either unmigrated (and retried with idempotent merges) or
+     * completely migrated.
+     */
+    public CompletableFuture<MigrationResult> migrateLegacy(String projectKey, String projectName,
+                                                            LegacyCourseLibrary.Snapshot legacy) {
+        CompletableFuture<MigrationResult> result = new CompletableFuture<>();
+        loaded.whenComplete((ignored, loadError) -> {
+            if (loadError != null) {
+                result.complete(new MigrationResult(MigrationStatus.FAILED, Set.of(), Set.of(), Map.of(), loadError));
+                return;
+            }
+            io.execute(() -> result.complete(runMigration(projectKey, projectName, legacy)));
+        });
+        return result;
+    }
+
+    private MigrationResult runMigration(String projectKey, String projectName, LegacyCourseLibrary.Snapshot legacy) {
+        Set<String> migrated = new LinkedHashSet<>();
+        Set<String> skipped = new LinkedHashSet<>();
+        Map<String, String> renamed = new LinkedHashMap<>();
+        String origin = "项目 " + projectName;
+        try {
+            if (isMigrated(projectKey)) {
+                synchronized (lock) {
+                    for (SnapshotCourse old : legacy.courses()) {
+                        Course course = findWithAlias(old.id());
+                        if (course != null) renamed.put(old.id(), course.id);
+                    }
+                }
+                return new MigrationResult(MigrationStatus.ALREADY_DONE, Set.of(), Set.of(), renamed, null);
+            }
+            // 1. Make sure the current content of every touched lesson is in memory (reads happen here, on io).
+            Map<String, LessonContent> reads = new HashMap<>();
+            for (SnapshotCourse old : legacy.courses()) {
+                String target;
+                synchronized (lock) {
+                    if (isTombstoned(old.id())) continue;
+                    Course existing = findWithAlias(old.id());
+                    target = existing == null ? old.id() : existing.id;
+                }
+                for (SnapshotLesson lesson : old.lessons()) {
+                    String key = key(target, lesson.id());
+                    boolean cached;
+                    synchronized (lock) {
+                        cached = contents.containsKey(key);
+                    }
+                    if (!cached) reads.put(key, readContent(target, lesson.id()));
+                }
+            }
+            // 2. Merge in memory and snapshot the files to write.
+            Map<Path, String> files = new LinkedHashMap<>();
+            long seq;
+            synchronized (lock) {
+                for (var entry : reads.entrySet()) contents.putIfAbsent(entry.getKey(), entry.getValue());
+                for (SnapshotCourse old : legacy.courses()) {
+                    if (isTombstoned(old.id())) {
+                        skipped.add(old.id());
+                        continue;
+                    }
+                    Course course = mergeLegacyCourse(old, origin, files);
+                    migrated.add(course.id);
+                    renamed.put(old.id(), course.id);
+                }
+                seq = ++sequence;
+            }
+            // 3. Durable content first.
+            for (var file : files.entrySet()) store.write(file.getKey(), file.getValue(), seq);
+            // 4. Then the catalogue together with the journal entry.
+            String json;
+            long catalogSeq;
+            Migration entry = new Migration();
+            entry.projectKey = projectKey;
+            entry.projectName = projectName;
+            entry.completedAt = clock.getAsLong();
+            synchronized (lock) {
+                catalog.migrations.add(entry);
+                json = GSON.toJson(catalog);
+                catalogSeq = ++sequence;
+            }
+            try {
+                store.write(store.catalog(), json, catalogSeq);
+            } catch (IOException error) {
+                synchronized (lock) {
+                    catalog.migrations.remove(entry);
+                }
+                throw error;
+            }
+            fireCatalog();
+            synchronized (lock) {
+                for (String courseId : migrated) {
+                    Course course = find(courseId);
+                    if (course == null) continue;
+                    for (Lesson lesson : course.lessons) {
+                        LessonContent content = contents.get(key(courseId, lesson.id()));
+                        if (content != null) fireContent(content.snapshot(courseId, lesson.id()));
+                    }
+                }
+            }
+            return new MigrationResult(MigrationStatus.MIGRATED, migrated, skipped, renamed, null);
+        } catch (Throwable error) {
+            errors.accept(error);
+            return new MigrationResult(MigrationStatus.FAILED, migrated, skipped, renamed, error);
+        }
+    }
+
+    private boolean isTombstoned(String courseId) {
+        for (Tombstone tombstone : catalog.tombstones) if (tombstone.courseId.equals(courseId)) return true;
+        return false;
+    }
+
+    /** Must hold the lock. Idempotent: merging the same legacy course twice changes nothing the second time. */
+    private Course mergeLegacyCourse(SnapshotCourse old, String origin, Map<Path, String> files) {
+        Course course = findWithAlias(old.id());
+        boolean created = course == null;
+        if (created) {
+            course = new Course(old.id(), old.title().isBlank() ? old.id() : old.title());
+            catalog.courses.add(course);
+        }
+        long now = clock.getAsLong();
+        for (SnapshotLesson previous : old.lessons()) {
+            Lesson shared = course.lesson(previous.id());
+            if (shared == null) {
+                shared = new Lesson(previous.video(), previous.cid(), previous.part(), previous.title());
+                course.lessons.add(shared);
+            }
+            if (shared.cid == 0) shared.cid = previous.cid();
+            if (shared.title.isBlank()) shared.title = previous.title();
+            shared.watched |= previous.watched();
+            if (!shared.id().equals(course.resumeLesson)) {
+                // Without timestamps, the furthest position is the least surprising for other lessons.
+                // The current resume lesson is settled by mergeResume, never silently overwritten.
+                shared.seconds = Math.max(shared.seconds, previous.seconds());
+            }
+
+            String key = key(course.id, shared.id());
+            LessonContent content = contents.computeIfAbsent(key, k -> new LessonContent());
+            Set<Part> parts = EnumSet.noneOf(Part.class);
+            String notes = previous.notes().strip();
+            if (!notes.isEmpty()) {
+                if (content.notes.isBlank()) {
+                    content.notes = previous.notes();
+                    content.versions.notesOrigin = origin;
+                    parts.add(Part.NOTES);
+                    parts.add(Part.VERSIONS);
+                } else if (!content.notes.strip().equals(notes) && !hasAlternate(content, Kind.NOTES, notes)) {
+                    content.versions.alternates.add(new Alternate(Kind.NOTES, origin, previous.notes(), now));
+                    parts.add(Part.VERSIONS);
+                }
+            }
+            String subtitles = previous.subtitles().strip();
+            if (!subtitles.isEmpty()) {
+                if (content.subtitles.isBlank()) {
+                    content.subtitles = previous.subtitles();
+                    parts.add(Part.SUBTITLES);
+                } else if (!content.subtitles.strip().equals(subtitles) && !hasAlternate(content, Kind.SUBTITLES, subtitles)) {
+                    content.versions.alternates.add(new Alternate(Kind.SUBTITLES, origin, previous.subtitles(), now));
+                    parts.add(Part.VERSIONS);
+                }
+            }
+            Set<String> known = new HashSet<>();
+            for (Exchange exchange : content.conversation) known.add(exchange.id);
+            Map<String, Integer> occurrences = new HashMap<>();
+            for (SnapshotExchange turn : previous.conversation()) {
+                String identity = turn.question() + "\u0000" + turn.answer();
+                int n = occurrences.merge(identity, 1, Integer::sum);
+                String id = "legacy-" + CourseIds.digest(identity + "\u0000" + n);
+                if (known.add(id)) {
+                    content.conversation.add(new Exchange(id, turn.question(), turn.answer(), origin, 0));
+                    parts.add(Part.CONVERSATION);
+                }
+            }
+            if (!parts.isEmpty()) {
+                content.revision++;
+                files.putAll(contentFiles(course.id, shared.id(), content, parts));
+            }
+            shared.materialHash = CourseIds.materialHash(content.notes, content.subtitles);
+        }
+        mergeResume(course, old, origin);
+        return course;
+    }
+
+    private static boolean hasAlternate(LessonContent content, Kind kind, String stripped) {
+        for (Alternate item : content.versions.alternates) {
+            if (item.kind == kind && item.text.strip().equals(stripped)) return true;
+        }
+        return false;
+    }
+
+    /** Must hold the lock. */
+    private void mergeResume(Course course, SnapshotCourse old, String origin) {
+        SnapshotLesson legacyResume = old.lessons().stream()
+                .filter(lesson -> lesson.id().equals(old.activeLesson())).findFirst().orElse(null);
+        if (legacyResume == null) return;
+        if (course.resumeLesson.isBlank()) {
+            course.resumeLesson = legacyResume.id();
+            course.resumeFromLegacy = true;
+            course.resumeOrigin = origin;
+            Lesson lesson = course.lesson(legacyResume.id());
+            if (lesson != null) lesson.seconds = legacyResume.seconds();
+            return;
+        }
+        // Positions saved after the upgrade are newer than any workspace record.
+        if (!course.resumeFromLegacy) return;
+        Lesson current = course.lesson(course.resumeLesson);
+        int currentSeconds = current == null ? 0 : current.seconds;
+        boolean sameLesson = course.resumeLesson.equals(legacyResume.id());
+        if (sameLesson && (currentSeconds == legacyResume.seconds() || legacyResume.seconds() == 0)) return;
+        if (sameLesson && current != null && currentSeconds == 0) {
+            current.seconds = legacyResume.seconds();
+            course.resumeOrigin = origin;
+            return;
+        }
+        ResumeChoice choice = catalog.resumeChoices.stream().filter(item -> item.courseId.equals(course.id))
+                .findFirst().orElse(null);
+        if (choice == null) {
+            choice = new ResumeChoice();
+            choice.courseId = course.id;
+            choice.options.add(new ResumeOption(course.resumeLesson, current == null ? course.resumeLesson : current.title,
+                    currentSeconds, course.resumeOrigin));
+            catalog.resumeChoices.add(choice);
+        }
+        Lesson legacyLesson = course.lesson(legacyResume.id());
+        ResumeOption option = new ResumeOption(legacyResume.id(),
+                legacyLesson == null ? legacyResume.title() : legacyLesson.title, legacyResume.seconds(), origin);
+        if (choice.options.stream().noneMatch(existing -> existing.same(option))) choice.options.add(option);
+    }
+}

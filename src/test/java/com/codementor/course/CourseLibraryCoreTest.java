@@ -1,0 +1,367 @@
+package com.codementor.course;
+
+import com.codementor.course.CourseData.Course;
+import com.codementor.course.CourseData.Lesson;
+import com.codementor.course.LegacyCourseLibrary.Snapshot;
+import com.codementor.course.LegacyCourseLibrary.SnapshotCourse;
+import com.codementor.course.LegacyCourseLibrary.SnapshotExchange;
+import com.codementor.course.LegacyCourseLibrary.SnapshotExercise;
+import com.codementor.course.LegacyCourseLibrary.SnapshotLesson;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.stream.Stream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class CourseLibraryCoreTest {
+    static final String VIDEO = "BV12J41137hu";
+    static final String OTHER = "BV17F411T7Ao";
+
+    @TempDir Path root;
+    private final List<ExecutorService> executors = new ArrayList<>();
+    private final List<Throwable> errors = new CopyOnWriteArrayList<>();
+    private final AtomicLong clock = new AtomicLong(1_000);
+
+    @AfterEach
+    void stop() {
+        executors.forEach(ExecutorService::shutdownNow);
+    }
+
+    CourseLibraryCore open() throws Exception {
+        ExecutorService io = Executors.newSingleThreadExecutor();
+        executors.add(io);
+        CourseLibraryCore core = new CourseLibraryCore(root, io, Runnable::run, clock::incrementAndGet, errors::add);
+        core.load().get(5, TimeUnit.SECONDS);
+        return core;
+    }
+
+    static Course course(String id, String title, String... lessonVideos) {
+        Course course = new Course(id, title);
+        int part = 1;
+        for (String video : lessonVideos) course.lessons.add(new Lesson(video, 0, part++, "第" + (part - 1) + "课"));
+        return course;
+    }
+
+    static Course parts(String video, String title, int count) {
+        Course course = new Course(video, title);
+        for (int part = 1; part <= count; part++) course.lessons.add(new Lesson(video, part * 10L, part, "P" + part));
+        return course;
+    }
+
+    @Test
+    void renamingKeepsIdentityAndRecordsWhileSameTitledCoursesStayDistinct() throws Exception {
+        CourseLibraryCore core = open();
+        var first = core.importCourse(BilibiliCourseSource.manualCourse("Java", "https://www.bilibili.com/video/" + VIDEO
+                + "\nhttps://www.bilibili.com/video/" + OTHER, 0));
+        var unrelated = core.importCourse(BilibiliCourseSource.manualCourse("Java", "https://www.bilibili.com/video/" + OTHER
+                + "\nhttps://www.bilibili.com/video/" + VIDEO, 0));
+        assertNotEquals(first.id(), unrelated.id());
+        assertEquals("manual:" + VIDEO + ":Java", first.id(), "1.4–1.5 manual IDs stay valid");
+
+        String lesson = first.lessons().get(0).id();
+        core.updateNotes(first.id(), lesson, "数组从 0 开始").get().durable().get(5, TimeUnit.SECONDS);
+        core.recordResume(first.id(), lesson, 1_120);
+        core.rename(first.id(), "JavaWeb 入门");
+
+        var renamed = core.course(first.id());
+        assertEquals("JavaWeb 入门", renamed.title());
+        assertEquals(1_120, renamed.lesson(lesson).seconds());
+        assertEquals("数组从 0 开始", core.content(first.id(), lesson).get().notes());
+
+        // A new manual import with the renamed course's former title is a different course.
+        var reused = core.importCourse(BilibiliCourseSource.manualCourse("Java", "https://www.bilibili.com/video/" + VIDEO
+                + "\nhttps://www.bilibili.com/video/" + OTHER, 0));
+        assertNotEquals(first.id(), reused.id());
+        assertEquals("JavaWeb 入门", core.course(first.id()).title());
+
+        // Refreshing keeps the custom title and local progress.
+        core.importCourse(parts(VIDEO, "官方标题", 2));
+        core.recordResume(VIDEO, VIDEO + ":2", 30);
+        core.rename(VIDEO, "我的标题");
+        Course refreshed = parts(VIDEO, "官方标题（更新）", 3);
+        var after = core.importCourse(refreshed);
+        assertEquals("我的标题", after.title());
+        assertEquals(3, after.lessons().size());
+        assertEquals(30, after.lesson(VIDEO + ":2").seconds());
+    }
+
+    @Test
+    void contentLivesInSeparateDigestNamedFilesOutsideTheCatalogue() throws Exception {
+        CourseLibraryCore core = open();
+        Course hostile = course("manual:" + VIDEO + ":../../etc/passwd\\CON", "../../etc", VIDEO);
+        var view = core.importCourse(hostile);
+        String lesson = view.lessons().get(0).id();
+        core.updateNotes(view.id(), lesson, "SECRET-NOTES").get().durable().get(5, TimeUnit.SECONDS);
+        core.updateSubtitles(view.id(), lesson, "[00:05] SECRET-SUBTITLE").get().durable().get(5, TimeUnit.SECONDS);
+        core.appendExchange(view.id(), lesson, "SECRET-QUESTION", "answer", "项目 A").get().durable().get(5, TimeUnit.SECONDS);
+        core.flush().get(5, TimeUnit.SECONDS);
+
+        String catalog = Files.readString(root.resolve("catalog.json"));
+        assertFalse(catalog.contains("SECRET"), "large content must not be in the catalogue");
+        try (Stream<Path> files = Files.walk(root)) {
+            for (Path file : files.toList()) {
+                assertTrue(file.normalize().startsWith(root), file.toString());
+                if (!file.equals(root)) {
+                    String name = file.getFileName().toString();
+                    assertTrue(name.matches("catalog\\.json|notes\\.md|subtitles\\.txt|conversation\\.json|versions\\.json")
+                            || CourseIds.isStorageKey(name), name);
+                }
+            }
+        }
+        Path lessonDir = root.resolve(CourseIds.courseKey(view.id())).resolve(CourseIds.lessonKey(lesson));
+        assertEquals("SECRET-NOTES", Files.readString(lessonDir.resolve("notes.md")));
+        assertTrue(Files.readString(lessonDir.resolve("subtitles.txt")).contains("SECRET-SUBTITLE"));
+        assertTrue(Files.readString(lessonDir.resolve("conversation.json")).contains("SECRET-QUESTION"));
+
+        CourseLibraryCore reopened = open();
+        var content = reopened.content(view.id(), lesson).get(5, TimeUnit.SECONDS);
+        assertEquals("SECRET-NOTES", content.notes());
+        assertEquals(1, content.conversation().size());
+        assertEquals("../../etc", reopened.course(view.id()).title());
+    }
+
+    @Test
+    void laterEditsWinAndOlderWritesAreSkipped() throws Exception {
+        CourseLibraryCore core = open();
+        core.importCourse(parts(VIDEO, "Java", 1));
+        String lesson = VIDEO + ":1";
+        List<CourseLibraryCore.Accepted> accepted = new ArrayList<>();
+        for (int i = 0; i < 50; i++) accepted.add(core.updateNotes(VIDEO, lesson, "edit " + i).get());
+        accepted.get(49).durable().get(5, TimeUnit.SECONDS);
+        assertEquals("edit 49", Files.readString(root.resolve(CourseIds.courseKey(VIDEO)).resolve(CourseIds.lessonKey(lesson))
+                .resolve("notes.md")));
+        assertTrue(accepted.get(49).snapshot().revision() > accepted.get(10).snapshot().revision());
+
+        CourseStore store = new CourseStore(root.resolve("direct"));
+        Path file = root.resolve("direct").resolve("x.txt");
+        assertTrue(store.write(file, "new", 7));
+        assertFalse(store.write(file, "stale", 3), "a delayed older save must not replace a newer one");
+        assertEquals("new", Files.readString(file));
+        try (Stream<Path> leftovers = Files.list(file.getParent())) {
+            assertEquals(List.of("x.txt"), leftovers.map(path -> path.getFileName().toString()).toList());
+        }
+    }
+
+    @Test
+    void notesRespectTheMaterialLimitAndUpdateTheMaterialFingerprint() throws Exception {
+        CourseLibraryCore core = open();
+        core.importCourse(parts(VIDEO, "Java", 1));
+        String lesson = VIDEO + ":1";
+        var tooLong = core.updateNotes(VIDEO, lesson, "x".repeat(BilibiliCourseSource.MAX_MATERIAL_CHARS + 1));
+        assertThrows(Exception.class, tooLong::get);
+        assertEquals("", core.course(VIDEO).lesson(lesson).materialHash());
+        core.updateNotes(VIDEO, lesson, "循环").get().durable().get(5, TimeUnit.SECONDS);
+        String first = core.course(VIDEO).lesson(lesson).materialHash();
+        assertFalse(first.isEmpty());
+        core.updateNotes(VIDEO, lesson, "循环 ").get();
+        assertEquals(first, core.course(VIDEO).lesson(lesson).materialHash(), "whitespace-only edits are not a material change");
+        core.updateSubtitles(VIDEO, lesson, "[00:01] 新字幕").get();
+        assertNotEquals(first, core.course(VIDEO).lesson(lesson).materialHash());
+    }
+
+    static Snapshot legacy(String activeLesson, SnapshotLesson... lessons) {
+        return new Snapshot(VIDEO, List.of(new SnapshotCourse(VIDEO, "JavaWeb", activeLesson, List.of(lessons))));
+    }
+
+    static SnapshotLesson lesson(int part, int seconds, boolean watched, String notes, String subtitles,
+                                 List<SnapshotExchange> turns, String practice) {
+        return new SnapshotLesson(VIDEO, part * 10L, part, "P" + part, seconds, watched, subtitles, notes, turns,
+                new SnapshotExercise(practice, practice.isEmpty() ? "" : "Demo#run()", practice.isEmpty() ? "" : "run",
+                        "", "", "", ""));
+    }
+
+    static List<SnapshotExchange> turns(String prefix, int count) {
+        List<SnapshotExchange> result = new ArrayList<>();
+        for (int i = 0; i < count; i++) result.add(new SnapshotExchange(prefix + " 问 " + i, prefix + " 答 " + i));
+        return result;
+    }
+
+    @Test
+    void migrationMergesProjectsKeepsConflictsAndIsIdempotent() throws Exception {
+        CourseLibraryCore core = open();
+        Snapshot a = legacy(VIDEO + ":32",
+                lesson(32, 1_120, true, "A 的笔记", "[00:01] 字幕", turns("A", 25), "src/A.java"),
+                lesson(1, 50, false, "", "", List.of(), ""));
+        Snapshot b = legacy(VIDEO + ":32",
+                lesson(32, 1_120, false, "B 的笔记", "[00:01] 字幕", turns("A", 3), "src/B.java"),
+                lesson(1, 90, true, "", "", turns("B", 2), ""));
+
+        var first = core.migrateLegacy("hash-a", "A", a).get(5, TimeUnit.SECONDS);
+        assertEquals(CourseLibraryCore.MigrationStatus.MIGRATED, first.status());
+        var second = core.migrateLegacy("hash-b", "B", b).get(5, TimeUnit.SECONDS);
+        assertEquals(CourseLibraryCore.MigrationStatus.MIGRATED, second.status());
+        assertEquals(CourseLibraryCore.MigrationStatus.ALREADY_DONE,
+                core.migrateLegacy("hash-a", "A", a).get(5, TimeUnit.SECONDS).status());
+        // Same data under another key (e.g. a copied workspace) adds nothing new.
+        core.migrateLegacy("hash-copy", "A copy", a).get(5, TimeUnit.SECONDS);
+
+        var view = core.course(VIDEO);
+        assertTrue(view.lesson(VIDEO + ":32").watched());
+        assertTrue(view.lesson(VIDEO + ":1").watched(), "watched flags are unioned");
+        assertEquals(90, view.lesson(VIDEO + ":1").seconds());
+        assertEquals(VIDEO + ":32", view.resumeLessonId());
+
+        var content = core.content(VIDEO, VIDEO + ":32").get();
+        assertEquals("A 的笔记", content.notes());
+        assertEquals("项目 A", content.notesOrigin());
+        assertEquals(1, content.alternates().size());
+        assertEquals("B 的笔记", content.alternates().get(0).text());
+        assertEquals("项目 B", content.alternates().get(0).origin());
+        assertEquals(25, content.conversation().size(), "no old 20-turn limit and no duplicates from overlap or retries");
+        assertEquals(2, core.content(VIDEO, VIDEO + ":1").get().conversation().size());
+
+        // Conflicting versions remain accessible and can be adopted.
+        var alternate = content.alternates().get(0);
+        core.adoptAlternate(VIDEO, VIDEO + ":32", alternate.kind(), alternate.origin(), alternate.text()).get()
+                .durable().get(5, TimeUnit.SECONDS);
+        var adopted = core.content(VIDEO, VIDEO + ":32").get();
+        assertEquals("B 的笔记", adopted.notes());
+        assertEquals("A 的笔记", adopted.alternates().get(0).text());
+
+        CourseLibraryCore reopened = open();
+        assertTrue(reopened.isMigrated("hash-a") && reopened.isMigrated("hash-b"));
+        assertEquals("B 的笔记", reopened.content(VIDEO, VIDEO + ":32").get().notes());
+    }
+
+    @Test
+    void ambiguousLegacyResumePointsAskOnceAndThePlayerPositionIsNewer() throws Exception {
+        CourseLibraryCore core = open();
+        core.migrateLegacy("a", "A", legacy(VIDEO + ":32", lesson(32, 1_120, true, "", "", List.of(), ""),
+                lesson(30, 0, false, "", "", List.of(), ""))).get();
+        core.migrateLegacy("b", "B", legacy(VIDEO + ":30", lesson(32, 400, true, "", "", List.of(), ""),
+                lesson(30, 310, false, "", "", List.of(), ""))).get();
+        var choices = core.resumeChoices();
+        assertEquals(1, choices.size());
+        var options = choices.get(0).options();
+        assertEquals(2, options.size());
+        assertEquals("P32", options.get(0).lessonTitle());
+        assertEquals(1_120, options.get(0).seconds());
+        assertEquals("项目 A", options.get(0).origin());
+        assertEquals("P30", options.get(1).lessonTitle());
+        assertEquals(310, options.get(1).seconds());
+        assertEquals(1_120, core.course(VIDEO).lesson(VIDEO + ":32").seconds(), "the resume lesson is not silently overwritten");
+
+        core.resolveResumeChoice(VIDEO, VIDEO + ":30", 310);
+        core.flush().get();
+        CourseLibraryCore reopened = open();
+        assertTrue(reopened.resumeChoices().isEmpty());
+        assertEquals(VIDEO + ":30", reopened.course(VIDEO).resumeLessonId());
+        assertEquals(310, reopened.course(VIDEO).lesson(VIDEO + ":30").seconds());
+
+        // After real playback, an old workspace cannot create a new question.
+        reopened.recordResume(VIDEO, VIDEO + ":30", 600);
+        reopened.migrateLegacy("c", "C", legacy(VIDEO + ":1", lesson(1, 50, false, "", "", List.of(), ""))).get();
+        assertTrue(reopened.resumeChoices().isEmpty());
+        assertEquals(VIDEO + ":30", reopened.course(VIDEO).resumeLessonId());
+    }
+
+    @Test
+    void removedCoursesAreNotResurrectedByOldWorkspaces() throws Exception {
+        CourseLibraryCore core = open();
+        core.migrateLegacy("a", "A", legacy(VIDEO + ":1", lesson(1, 30, true, "笔记", "", turns("A", 1), "src/A.java"))).get();
+        assertTrue(core.remove(VIDEO));
+        core.flush().get();
+        assertFalse(Files.exists(root.resolve(CourseIds.courseKey(VIDEO))));
+        long deletedAt = core.deletedAt(VIDEO);
+        assertTrue(deletedAt > 0);
+
+        // Another never-migrated workspace with the same course, and project A reopened from a backup.
+        var other = core.migrateLegacy("c", "C", legacy(VIDEO + ":1", lesson(1, 99, true, "旧", "", List.of(), ""))).get();
+        assertEquals(CourseLibraryCore.MigrationStatus.MIGRATED, other.status());
+        assertEquals(java.util.Set.of(VIDEO), other.skippedDeleted());
+        assertEquals(CourseLibraryCore.MigrationStatus.ALREADY_DONE,
+                core.migrateLegacy("a", "A", legacy(VIDEO + ":1", lesson(1, 30, true, "笔记", "", List.of(), ""))).get().status());
+        assertNull(core.course(VIDEO));
+        assertNull(open().course(VIDEO));
+
+        // Re-importing starts clean.
+        clock.addAndGet(10);
+        var again = core.importCourse(parts(VIDEO, "Java", 1));
+        assertEquals(0, again.lessons().get(0).seconds());
+        assertFalse(again.lessons().get(0).watched());
+        assertEquals("", core.content(VIDEO, VIDEO + ":1").get().notes());
+    }
+
+    @Test
+    void failedMigrationKeepsNoJournalAndRetriesWithoutDuplicates() throws Exception {
+        CourseLibraryCore core = open();
+        core.flush().get();
+        // Make the catalogue replacement fail after content was written.
+        Path catalog = root.resolve("catalog.json");
+        Files.deleteIfExists(catalog);
+        Files.createDirectories(catalog.resolve("blocker"));
+        Snapshot data = legacy(VIDEO + ":1", lesson(1, 30, true, "笔记", "", turns("A", 3), ""));
+        var failed = core.migrateLegacy("a", "A", data).get(5, TimeUnit.SECONDS);
+        assertEquals(CourseLibraryCore.MigrationStatus.FAILED, failed.status());
+        assertFalse(core.isMigrated("a"));
+        assertFalse(errors.isEmpty());
+
+        Files.delete(catalog.resolve("blocker"));
+        Files.delete(catalog);
+        CourseLibraryCore restarted = open();
+        assertFalse(restarted.isMigrated("a"));
+        var retried = restarted.migrateLegacy("a", "A", data).get(5, TimeUnit.SECONDS);
+        assertEquals(CourseLibraryCore.MigrationStatus.MIGRATED, retried.status());
+        assertEquals(3, restarted.content(VIDEO, VIDEO + ":1").get().conversation().size());
+        assertTrue(open().isMigrated("a"));
+    }
+
+    @Test
+    void concurrentMigrationsFromSeveralProjectsAreSerialised() throws Exception {
+        CourseLibraryCore core = open();
+        List<java.util.concurrent.CompletableFuture<CourseLibraryCore.MigrationResult>> runs = new ArrayList<>();
+        ExecutorService callers = Executors.newFixedThreadPool(4);
+        executors.add(callers);
+        for (int i = 0; i < 8; i++) {
+            int n = i;
+            runs.add(java.util.concurrent.CompletableFuture.supplyAsync(() -> core.migrateLegacy("p" + n, "P" + n,
+                    legacy(VIDEO + ":1", lesson(1, n, n % 2 == 0, "", "", turns("P" + n, 2), ""))).join(), callers));
+        }
+        for (var run : runs) assertEquals(CourseLibraryCore.MigrationStatus.MIGRATED, run.get(10, TimeUnit.SECONDS).status());
+        CourseLibraryCore reopened = open();
+        for (int i = 0; i < 8; i++) assertTrue(reopened.isMigrated("p" + i));
+        assertEquals(16, reopened.content(VIDEO, VIDEO + ":1").get().conversation().size());
+        assertTrue(reopened.course(VIDEO).lesson(VIDEO + ":1").watched());
+    }
+
+    @Test
+    void unreadableCatalogueIsKeptAsideInsteadOfOverwritten() throws Exception {
+        Files.createDirectories(root);
+        Files.writeString(root.resolve("catalog.json"), "{not json", StandardCharsets.UTF_8);
+        CourseLibraryCore core = open();
+        assertTrue(core.courses().isEmpty());
+        try (Stream<Path> files = Files.list(root)) {
+            assertTrue(files.anyMatch(path -> path.getFileName().toString().startsWith("catalog.json.unreadable-")));
+        }
+        assertFalse(errors.isEmpty());
+    }
+
+    @Test
+    void lateWritesForARemovedLessonAreRejected() throws Exception {
+        CourseLibraryCore core = open();
+        core.importCourse(parts(VIDEO, "Java", 1));
+        core.content(VIDEO, VIDEO + ":1").get();
+        core.remove(VIDEO);
+        var late = core.appendExchange(VIDEO, VIDEO + ":1", "q", "a", "项目 A");
+        assertThrows(Exception.class, late::get);
+        assertNotNull(core.tombstones().get(VIDEO));
+    }
+}
