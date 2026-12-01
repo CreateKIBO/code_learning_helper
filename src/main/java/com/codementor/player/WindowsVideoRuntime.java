@@ -1,4 +1,4 @@
-package com.codementor.ui;
+package com.codementor.player;
 
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.PathManager;
@@ -11,7 +11,7 @@ import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
-/** One Windows UI thread for the native players in all open projects. */
+/** The one SWT UI thread that owns every widget of the floating player, shared by all open projects. */
 @Service(Service.Level.APP)
 public final class WindowsVideoRuntime implements Disposable {
     private static final Logger LOG = Logger.getInstance(WindowsVideoRuntime.class);

@@ -1,7 +1,7 @@
 package com.codementor.course;
 
-import com.codementor.course.CourseLibrary.Course;
-import com.codementor.course.CourseLibrary.Lesson;
+import com.codementor.course.CourseData.Course;
+import com.codementor.course.CourseData.Lesson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -21,8 +21,8 @@ import java.util.regex.Pattern;
 /** Imports public Bilibili metadata and any subtitle track available without account credentials. */
 public final class BilibiliCourseSource {
     private static final String API = "https://api.bilibili.com";
-    private static final String WATCH = "https://www.bilibili.com";
-    private static final Pattern VIDEO = Pattern.compile("BV[a-zA-Z0-9]{10}");
+    static final String WATCH = "https://www.bilibili.com";
+    private static final Pattern VIDEO = CourseIds.VIDEO;
     private static final Pattern WATCH_PATH = Pattern.compile("/video/(BV[a-zA-Z0-9]{10})/?");
     private static final Pattern COLLECTION = Pattern.compile("/(\\d+)/lists/(\\d+)/?");
     private static final Pattern LINK = Pattern.compile("https?://[A-Za-z0-9\\-._~:/?#\\[\\]@!$&'()*+,;=%]+");
@@ -60,7 +60,7 @@ public final class BilibiliCourseSource {
             int part = positiveInt(parameter(url, "p"), 1);
             String requested = video + ":" + part;
             if (course.lessons.stream().anyMatch(lesson -> lesson.id().equals(requested))) {
-                course.activeLesson = requested;
+                course.resumeLesson = requested;
             }
             return course;
         } catch (IllegalArgumentException | IllegalStateException e) {
@@ -94,7 +94,7 @@ public final class BilibiliCourseSource {
                     Lesson lesson = new Lesson(video, 0, part, "P" + part);
                     lessons.put(lesson.id(), lesson);
                 }
-                course.activeLesson = video + ":" + selected;
+                course.resumeLesson = video + ":" + selected;
             } else {
                 Lesson lesson = new Lesson(video, 0, selected, "课节 " + (lessons.size() + 1));
                 lessons.putIfAbsent(lesson.id(), lesson);
@@ -252,23 +252,24 @@ public final class BilibiliCourseSource {
         return result.toString().strip();
     }
 
-    public static URI watchUrl(Lesson lesson, int seconds) {
-        validateVideo(lesson);
-        return URI.create(WATCH + "/video/" + lesson.video + "/?p=" + lesson.part
-                + (seconds > 0 ? "&t=" + seconds : ""));
+    public static URI watchUrl(String video, int part, int seconds) {
+        validateVideo(video, part);
+        return URI.create(WATCH + "/video/" + video + "/?p=" + part + (seconds > 0 ? "&t=" + seconds : ""));
     }
 
-    public static URI playerUrl(Lesson lesson, int seconds) {
-        validateVideo(lesson);
-        String part = lesson.cid > 0 ? "&cid=" + lesson.cid : "&p=" + lesson.part;
-        return URI.create("https://player.bilibili.com/player.html?bvid=" + lesson.video + part
+    public static URI playerUrl(String video, int part, long cid, int seconds) {
+        validateVideo(video, part);
+        String selected = cid > 0 ? "&cid=" + cid : "&p=" + part;
+        return URI.create("https://player.bilibili.com/player.html?bvid=" + video + selected
                 + "&t=" + Math.max(0, seconds) + "&autoplay=1&danmaku=0");
     }
 
-    private static void validateVideo(Lesson lesson) {
-        if (lesson.video == null || !VIDEO.matcher(lesson.video).matches() || lesson.part < 1) {
-            throw new IllegalArgumentException("课节视频标识无效。");
-        }
+    public static boolean isValidVideo(String video) {
+        return video != null && VIDEO.matcher(video).matches();
+    }
+
+    private static void validateVideo(String video, int part) {
+        if (!isValidVideo(video) || part < 1) throw new IllegalArgumentException("课节视频标识无效。");
     }
 
     private static URI resolveLink(String input) throws IOException {
@@ -297,12 +298,12 @@ public final class BilibiliCourseSource {
         return matcher.find() ? matcher.group() : input.strip();
     }
 
-    private static boolean isWatchHost(String host) {
+    static boolean isWatchHost(String host) {
         return "www.bilibili.com".equalsIgnoreCase(host) || "bilibili.com".equalsIgnoreCase(host)
                 || "m.bilibili.com".equalsIgnoreCase(host);
     }
 
-    private static boolean safeHttps(URI uri) {
+    static boolean safeHttps(URI uri) {
         return "https".equalsIgnoreCase(uri.getScheme()) && uri.getHost() != null
                 && uri.getUserInfo() == null && (uri.getPort() == -1 || uri.getPort() == 443);
     }

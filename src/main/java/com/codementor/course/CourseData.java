@@ -1,0 +1,182 @@
+package com.codementor.course;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Serialized shapes of the shared course library. Instances are mutable and are only touched by
+ * {@link CourseLibraryCore} under its lock; UI code receives the immutable views at the bottom.
+ */
+public final class CourseData {
+    private CourseData() {}
+
+    /** {@code catalog.json}: identities, lesson order, progress and the migration journal. */
+    public static final class Catalog {
+        public int version = 1;
+        public List<Course> courses = new ArrayList<>();
+        public List<Tombstone> tombstones = new ArrayList<>();
+        public List<Migration> migrations = new ArrayList<>();
+        public List<ResumeChoice> resumeChoices = new ArrayList<>();
+
+        void normalize() {
+            if (courses == null) courses = new ArrayList<>();
+            if (tombstones == null) tombstones = new ArrayList<>();
+            if (migrations == null) migrations = new ArrayList<>();
+            if (resumeChoices == null) resumeChoices = new ArrayList<>();
+            courses.removeIf(course -> course == null || course.id == null || course.id.isBlank());
+            courses.forEach(Course::normalize);
+            tombstones.removeIf(item -> item == null || item.courseId == null);
+            migrations.removeIf(item -> item == null || item.projectKey == null);
+            resumeChoices.removeIf(item -> item == null || item.courseId == null || item.options == null);
+        }
+    }
+
+    public static final class Course {
+        public String id = "";
+        public String title = "";
+        public boolean customTitle;
+        /** Course IDs under which older workspaces stored this course. */
+        public List<String> aliases = new ArrayList<>();
+        public String resumeLesson = "";
+        /** True while the resume point came only from a pre-1.6 workspace and has no newer playback. */
+        public boolean resumeFromLegacy;
+        public String resumeOrigin = "";
+        public List<Lesson> lessons = new ArrayList<>();
+
+        public Course() {}
+
+        public Course(String id, String title) {
+            this.id = id;
+            this.title = title;
+        }
+
+        void normalize() {
+            if (title == null) title = "";
+            if (aliases == null) aliases = new ArrayList<>();
+            if (resumeLesson == null) resumeLesson = "";
+            if (resumeOrigin == null) resumeOrigin = "";
+            if (lessons == null) lessons = new ArrayList<>();
+            lessons.removeIf(lesson -> lesson == null || lesson.video == null);
+            lessons.forEach(Lesson::normalize);
+        }
+
+        Lesson lesson(String lessonId) {
+            for (Lesson lesson : lessons) if (lesson.id().equals(lessonId)) return lesson;
+            return null;
+        }
+
+        @Override
+        public String toString() { return title; }
+    }
+
+    public static final class Lesson {
+        public String video = "";
+        public long cid;
+        public int part = 1;
+        public String title = "";
+        public int seconds;
+        public boolean watched;
+        public String materialHash = "";
+
+        public Lesson() {}
+
+        public Lesson(String video, long cid, int part, String title) {
+            this.video = video;
+            this.cid = cid;
+            this.part = part;
+            this.title = title;
+        }
+
+        public String id() { return CourseIds.lessonId(video, part); }
+
+        void normalize() {
+            if (title == null) title = "";
+            if (materialHash == null) materialHash = "";
+            if (part < 1) part = 1;
+            if (seconds < 0) seconds = 0;
+        }
+    }
+
+    public static final class Tombstone {
+        public String courseId = "";
+        public long deletedAt;
+
+        public Tombstone() {}
+
+        Tombstone(String courseId, long deletedAt) {
+            this.courseId = courseId;
+            this.deletedAt = deletedAt;
+        }
+    }
+
+    public static final class Migration {
+        public String projectKey = "";
+        public String projectName = "";
+        public long completedAt;
+    }
+
+    public static final class ResumeChoice {
+        public String courseId = "";
+        public List<ResumeOption> options = new ArrayList<>();
+    }
+
+    public static final class ResumeOption {
+        public String lessonId = "";
+        public String lessonTitle = "";
+        public int seconds;
+        public String origin = "";
+
+        public ResumeOption() {}
+
+        ResumeOption(String lessonId, String lessonTitle, int seconds, String origin) {
+            this.lessonId = lessonId;
+            this.lessonTitle = lessonTitle;
+            this.seconds = seconds;
+            this.origin = origin;
+        }
+
+        boolean same(ResumeOption other) {
+            return lessonId.equals(other.lessonId) && seconds == other.seconds;
+        }
+    }
+
+    // ---- Immutable views handed to UI code ----
+
+    public record LessonView(String id, String video, long cid, int part, String title, int seconds,
+                             boolean watched, String materialHash) {
+        static LessonView of(Lesson lesson) {
+            return new LessonView(lesson.id(), lesson.video, lesson.cid, lesson.part, lesson.title,
+                    lesson.seconds, lesson.watched, lesson.materialHash);
+        }
+    }
+
+    public record CourseView(String id, String title, String resumeLessonId, List<LessonView> lessons) {
+        static CourseView of(Course course) {
+            return new CourseView(course.id, course.title, course.resumeLesson,
+                    course.lessons.stream().map(LessonView::of).toList());
+        }
+
+        public LessonView lesson(String lessonId) {
+            for (LessonView lesson : lessons) if (lesson.id().equals(lessonId)) return lesson;
+            return null;
+        }
+
+        public int indexOf(String lessonId) {
+            for (int i = 0; i < lessons.size(); i++) if (lessons.get(i).id().equals(lessonId)) return i;
+            return -1;
+        }
+
+        /** The resume lesson, or the first lesson when none was recorded. */
+        public LessonView resumeLesson() {
+            LessonView resume = lesson(resumeLessonId);
+            return resume != null || lessons.isEmpty() ? resume : lessons.get(0);
+        }
+
+        @Override
+        public String toString() { return title; }
+    }
+
+    public record ResumeOptionView(String lessonId, String lessonTitle, int seconds, String origin) {}
+
+    public record ResumeChoiceView(String courseId, String courseTitle, List<ResumeOptionView> options) {}
+}
