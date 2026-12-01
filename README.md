@@ -1,8 +1,8 @@
-# CodeMentor 1.4.1 · Java / JavaWeb 学习教练
+# CodeMentor 1.5.1 · Java / JavaWeb 学习教练
 
 CodeMentor 是运行在 IntelliJ IDEA 内的个人学习插件。它围绕“理解自己的代码 → 自己修改 → 验证结果 → 复习薄弱点”工作，不自动改代码、不生成完整项目，也不代写课程或毕业设计。
 
-1.4.1 本地整合包位于 `build/distributions/code-mentor-1.4.1.zip`。代码导师包含 1.3.0 学习工作台，并保留项目画像与编码指导。跟课助手可单独使用。
+1.5.1 本地整合包位于 `build/distributions/code-mentor-1.5.1.zip`。代码导师包含 1.3.0 学习工作台，并保留项目画像与编码指导。跟课助手可单独使用。
 
 [安装与升级](docs/INSTALL.md) · [1.3.0 学习工作台](docs/UX-RELEASE-1.3.md) · [1.2.4 修复说明](docs/BUGFIX-1.2.4.md) · [1.2.3 修复说明](docs/BUGFIX-1.2.3.md) · [1.2.2 修复说明](docs/BUGFIX-1.2.2.md) · [1.2.1 修复说明](docs/BUGFIX-1.2.1.md) · [1.2.0 体验升级](docs/UX-RELEASE-1.2.md) · [隐私说明](PRIVACY.md) · [架构文档](docs/ARCHITECTURE.md) · [方案与路线](最终方案.md) · [变更记录](CHANGELOG.md)
 
@@ -53,6 +53,7 @@ CodeMentor 是运行在 IntelliJ IDEA 内的个人学习插件。它围绕“理
 
 1. 在「跟课助手」点击「添加 / 刷新课程」，粘贴 B 站 BV 视频、分 P 或合集链接。平台暂时无法返回目录时可从「课程管理」选择「手动导入目录」。单个多 P 视频只需一条链接和总集数。
 2. 选择学到的课节，按需标记已看、记录时间点（如 12:40 或 1:05:30），下次可直接继续看或回到绑定的练习方法。目录、进度和练习记录保存在当前 IDEA 项目的本地工作区。
+   点「继续看」在侧栏播放本集（Windows x64 使用 WebView2，其他平台使用 IDEA 自带的 JCEF）；拖动分隔条调节高度，可同时写代码或提问。切换课节、收起视频或离开跟课窗口会停止播放。用「记时间点」手动保存续学位置，Windows 上若外链播放器只显示提示片，可点「课程原页」在同一窗口看 B 站课程页，也可点「在浏览器打开」。
 3. 导入字幕，或在「课程材料」中粘贴讲义、笔记和老师的示例代码。可公开取得的字幕会附带原时间点。
 4. 在侧栏直接提问，可附带当前 Java 选区或方法。切换课节再回来，可以接着写尚未发送的问题。草稿仅在本次工具窗口会话中保留，同一集保存最近 20 轮已发送的问答。将光标放在练习方法中绑定后，可随时检查本集练习。
 5. 练习报告按可核对的课程目标展示代码分析、差异和下一步。点「回看课程依据」可跳到对应片段；有多条字幕依据时，可按时间和字幕摘录选择。提交独立自测的回答后，可在同一集回看导师反馈。
@@ -124,7 +125,7 @@ B 站请求用于读取目录和公开字幕。跟课模型请求使用已有的
 
 核对日期：2026-11-12（新加坡时间）。官方构建号与平台 Java 版本依据 [Build Number Ranges](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)；当时最新稳定版是 IntelliJ IDEA 2026.3。
 
-本地整合版 1.4.1 在 `gradle.properties` 中声明 `pluginSinceBuild=241`、`pluginUntilBuild=241.*`，因此**只有 IntelliJ IDEA 2024.1.x 可以安装**。JetBrains Plugin Verifier 已确认 1.4.1 与 IntelliJ IDEA Community 2024.1.1（IC-241.15989.150）兼容。
+本地整合版 1.5.1 在 `gradle.properties` 中声明 `pluginSinceBuild=241`、`pluginUntilBuild=241.*`，因此**只有 IntelliJ IDEA 2024.1.x 可以安装**。JetBrains Plugin Verifier 已确认 1.5.1 与 IntelliJ IDEA Community 2024.1.1（IC-241.15989.150）兼容。
 
 目标是兼容 2024.1 到当前最新稳定版的全部 IntelliJ IDEA 大版本。在用 Plugin Verifier 完成验证并放宽 `until-build` 之前，下表中标记为「暂不兼容」的版本都无法安装，将在后续开发中补充。
 

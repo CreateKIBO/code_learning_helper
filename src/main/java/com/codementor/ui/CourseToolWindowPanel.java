@@ -19,7 +19,7 @@ import com.codementor.review.ModelTaskGuards;
 import com.codementor.review.ReviewContext;
 import com.codementor.settings.CodeMentorProjectConsent;
 import com.codementor.settings.CodeMentorSettings;
-import com.intellij.ide.BrowserUtil;
+import com.intellij.ui.JBSplitter;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
@@ -52,6 +52,7 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
+import java.awt.event.HierarchyEvent;
 import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -82,6 +83,10 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JBTextArea question = new JBTextArea(3, 20);
     private final JBCheckBox attachCode = new JBCheckBox("附带当前 Java 选区或方法", true);
     private final JTabbedPane details = new JTabbedPane();
+    private final JBSplitter videoSplit = new JBSplitter(true, "CodeMentor.courseVideo.height", 0.58f);
+    private final CourseVideoPanel video = new CourseVideoPanel(this::closeVideo);
+    private final JPanel extraTools = new JPanel();
+    private final JButton toggleTools = button("展开课程工具", this::toggleTools);
     private final JButton add = button("添加 / 刷新课程", this::importCourse);
     private final JButton manage = button("课程管理", this::manageCourses);
     private final JButton play = button("继续看", this::play);
@@ -99,6 +104,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JButton ask = button("问导师", this::ask);
     private final JButton cancel = button("取消", this::cancelCurrent);
 
+    private long playbackGeneration;
     private Course course;
     private Lesson lesson;
     private boolean updating;
@@ -131,8 +137,12 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         top.add(inRow(lessons, next));
         top.add(progress);
         top.add(buttonGrid(play, remember, watch, earlier));
-        top.add(buttonGrid(subtitle, material));
-        top.add(buttonGrid(bind, openPractice, check));
+        extraTools.setLayout(new BoxLayout(extraTools, BoxLayout.Y_AXIS));
+        extraTools.add(buttonGrid(subtitle, material));
+        extraTools.add(buttonGrid(bind, openPractice, check));
+        top.add(toggleTools);
+        top.add(extraTools);
+        toggleTools.setVisible(false);
         add(top, BorderLayout.NORTH);
 
         details.addTab("问答", new JBScrollPane(conversation));
@@ -140,7 +150,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         result.add(new JBScrollPane(assessment), BorderLayout.CENTER);
         result.add(row(seek, selfTest), BorderLayout.SOUTH);
         details.addTab("练习报告", result);
-        add(details, BorderLayout.CENTER);
+        videoSplit.setSecondComponent(details);
+        add(videoSplit, BorderLayout.CENTER);
+        addHierarchyListener(event -> {
+            if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0 && !isShowing()) closeVideo();
+        });
 
         question.setLineWrap(true);
         question.setWrapStyleWord(true);
@@ -187,6 +201,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private void selectLesson(@Nullable Lesson active) {
         if (lesson != active) {
+            closeVideo();
             if (lesson != null && !question.getText().isBlank()) {
                 questionDrafts.put(lesson, question.getText());
             }
@@ -330,15 +345,61 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     }
 
     private void play() {
-        browse(lesson.seconds);
+        playAt(lesson.seconds);
     }
 
-    private void browse(int seconds) {
+    private void playAt(int seconds) {
+        Lesson active = lesson;
+        if (active.cid > 0) {
+            openVideo(seconds);
+            return;
+        }
+        // Manual catalogues can lack a cid. Some external players only honour a resolved part ID.
+        long generation = ++playbackGeneration;
+        String videoId = active.video;
+        int part = active.part;
+        runIo("正在定位本集视频…", () -> {
+            try {
+                return source.resolveCid(videoId, part, 0);
+            } catch (IOException unavailable) {
+                return 0L;
+            }
+        }, cid -> {
+            if (active != lesson || generation != playbackGeneration) return;
+            if (cid > 0) active.cid = cid;
+            setStatus(cid > 0 ? "" : "暂时无法读取分集标识，将按分 P 编号打开。");
+            openVideo(seconds);
+        });
+    }
+
+    private void openVideo(int seconds) {
         try {
-            BrowserUtil.browse(BilibiliCourseSource.watchUrl(lesson, seconds).toString());
+            video.open(BilibiliCourseSource.playerUrl(lesson, seconds),
+                    BilibiliCourseSource.watchUrl(lesson, seconds));
+            if (videoSplit.getFirstComponent() == null) {
+                videoSplit.setFirstComponent(video);
+                extraTools.setVisible(false);
+                toggleTools.setText("展开课程工具");
+                toggleTools.setVisible(true);
+            }
         } catch (IllegalArgumentException exception) {
             setStatus(exception.getMessage());
         }
+    }
+
+    private void closeVideo() {
+        playbackGeneration++;
+        if (videoSplit.getFirstComponent() == null) return;
+        video.stop();
+        videoSplit.setFirstComponent(null);
+        toggleTools.setVisible(false);
+        extraTools.setVisible(true);
+    }
+
+    private void toggleTools() {
+        boolean expand = !extraTools.isVisible();
+        extraTools.setVisible(expand);
+        toggleTools.setText(expand ? "收起课程工具" : "展开课程工具");
     }
 
     private void rememberPosition() {
@@ -546,14 +607,14 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private void seekEvidence() {
         List<EvidenceClip> clips = evidenceClips(lesson.assessment);
         if (clips.size() == 1) {
-            browse(clips.get(0).seconds());
+            playAt(clips.get(0).seconds());
         } else if (!clips.isEmpty()) {
             JPopupMenu menu = new JPopupMenu();
             for (EvidenceClip clip : clips) {
                 String text = clip.excerpt();
                 String preview = text.length() <= 32 ? text : text.substring(0, 32) + "…";
                 menu.add(formatPosition(clip.seconds()) + "  " + preview)
-                        .addActionListener(event -> browse(clip.seconds()));
+                        .addActionListener(event -> playAt(clip.seconds()));
             }
             menu.show(seek, 0, seek.getHeight());
         }
@@ -635,6 +696,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     @Override
     public void dispose() {
         disposed = true;
+        closeVideo();
         cancelCurrent();
     }
 

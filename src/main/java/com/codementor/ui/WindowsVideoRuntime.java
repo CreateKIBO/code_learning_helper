@@ -1,0 +1,74 @@
+package com.codementor.ui;
+
+import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.PathManager;
+import com.intellij.openapi.components.Service;
+import com.intellij.openapi.diagnostic.Logger;
+import org.eclipse.swt.SWTError;
+import org.eclipse.swt.widgets.Display;
+
+import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+
+/** One Windows UI thread for the native players in all open projects. */
+@Service(Service.Level.APP)
+public final class WindowsVideoRuntime implements Disposable {
+    private static final Logger LOG = Logger.getInstance(WindowsVideoRuntime.class);
+    private final CompletableFuture<Display> ready = new CompletableFuture<>();
+    private volatile boolean stopped;
+
+    public WindowsVideoRuntime() {
+        Thread thread = new Thread(this::dispatch, "CodeMentor WebView2");
+        thread.setDaemon(true);
+        thread.start();
+    }
+
+    private void dispatch() {
+        Display display = null;
+        try {
+            display = new Display();
+            display.setData("org.eclipse.swt.internal.win32.appLocalDir",
+                    Path.of(PathManager.getSystemPath(), "codementor-webview2").toString());
+            ready.complete(display);
+            while (!stopped && !display.isDisposed()) {
+                if (!display.readAndDispatch()) display.sleep();
+            }
+        } catch (RuntimeException | SWTError | LinkageError error) {
+            ready.completeExceptionally(error);
+            LOG.warn("WebView2 event loop unavailable", error);
+        } finally {
+            stopped = true;
+            if (display != null && !display.isDisposed()) display.dispose();
+        }
+    }
+
+    void post(Consumer<Display> action, Consumer<Throwable> failed) {
+        ready.whenComplete((display, error) -> {
+            if (error != null) {
+                failed.accept(error);
+                return;
+            }
+            try {
+                if (stopped) throw new IllegalStateException("WebView2 event loop has stopped");
+                display.asyncExec(() -> {
+                    try {
+                        action.accept(display);
+                    } catch (RuntimeException | SWTError | LinkageError failure) {
+                        failed.accept(failure);
+                    }
+                });
+            } catch (RuntimeException failure) {
+                failed.accept(failure);
+            }
+        });
+    }
+
+    @Override
+    public void dispose() {
+        stopped = true;
+        ready.thenAccept(display -> {
+            if (!display.isDisposed()) display.wake();
+        });
+    }
+}

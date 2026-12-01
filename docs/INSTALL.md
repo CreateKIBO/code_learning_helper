@@ -1,11 +1,12 @@
-# CodeMentor 1.4.1 安装与生命周期指南
+# CodeMentor 1.5.1 安装与生命周期指南
 
-1.4.1 本地整合版包含学习工作台、项目画像、编码指导和跟课助手。
+1.5.1 本地整合版包含学习工作台、项目画像、编码指导和跟课助手。
 
 ## 兼容范围
 
-本地整合版 1.4.1 支持 **IntelliJ IDEA 2024.1.x**（`pluginSinceBuild=241`，`pluginUntilBuild=241.*`）。完整对照见 [IDE 兼容性](../README.md#ide-兼容性)。
+本地整合版 1.5.1 支持 **IntelliJ IDEA 2024.1.x**（`pluginSinceBuild=241`，`pluginUntilBuild=241.*`）。完整对照见 [IDE 兼容性](../README.md#ide-兼容性)。
 
+- Windows x64 的课内播放器需要 Microsoft Edge WebView2 Runtime。其他平台使用 IDEA 自带的 JCEF；播放受限时可在系统浏览器中打开本集。
 - 从源码构建使用 JDK 17；从 ZIP 安装后使用 IDEA 自带的 JetBrains Runtime。
 - AI 功能需要使用者自行准备兼容模型服务及 API Key，可能产生第三方费用。
 - 默认端点是智谱开放平台 HTTPS 接口，默认模型是 `glm-5.2`；二者均可配置。
@@ -25,7 +26,7 @@ chmod +x ./gradlew
 ./gradlew clean test verifyPluginProjectConfiguration verifyPluginStructure verifyPlugin buildPlugin
 ```
 
-成功后目标安装包位于 `build/distributions/code-mentor-1.4.1.zip`。Gradle Wrapper 从官方地址下载 9.0.0，并使用仓库中固定的 SHA-256 校验发行包；CI 还会在执行 Wrapper 前校验仓库内 launcher JAR。首次运行会下载目标 IDE 和 Plugin Verifier，因此耗时和磁盘占用会较大。
+成功后目标安装包位于 `build/distributions/code-mentor-1.5.1.zip`。Gradle Wrapper 从官方地址下载 9.0.0，并使用仓库中固定的 SHA-256 校验发行包；CI 还会在执行 Wrapper 前校验仓库内 launcher JAR。首次运行会下载目标 IDE 和 Plugin Verifier，因此耗时和磁盘占用会较大。
 
 开发时可运行：
 
@@ -39,7 +40,7 @@ chmod +x ./gradlew
 
 1. 打开 `Settings / Preferences → Plugins`。
 2. 点击齿轮菜单，选择 `Install Plugin from Disk...`。
-3. 选择 `code-mentor-1.4.1.zip`。IDEA 可直接读取 ZIP。
+3. 选择 `code-mentor-1.5.1.zip`。IDEA 可直接读取 ZIP。
 4. 按提示重启 IDE。
 5. 进入 `Settings / Preferences → Tools → CodeMentor` 完成下一节配置。
 
@@ -60,7 +61,7 @@ chmod +x ./gradlew
 
 升级时直接通过 `Install Plugin from Disk...` 选择同一插件 ID 的新 ZIP 并重启。非敏感设置、PasswordSafe 凭据、项目 workspace 数据和学习历史通常会保留。
 
-升级到 1.4.1 后，原有设置和 API Key 可继续使用。课程记录按项目保存在本机工作区。
+升级到 1.5.1 后，原有设置和 API Key 可继续使用。课程记录按项目保存在本机工作区。
 
 此前升级到 1.2.6 不改变任何请求发送范围、脱敏规则、授权流程与本地数据格式；这是一次内部质量重构（模型客户端骨架统一、连接测试独立成类、Coordinator 守卫集中、提示词证据长度与校验常量共用），对外行为与 1.2.5 一致。自 1.2.4 起，连接测试使用固定合成 JSON 协议提示且不读取项目数据；官方 DeepSeek 请求显式关闭思考并为结构化结果提供 8,192 tokens 生成预算，其他端点仍为 2,400。Base URL 会保存为规范化后的最终请求端点；如果它与旧授权端点不同，下一次需要发送的手动评审/解释会重新显示预览并要求确认。自 1.1.0 起，插件不再把完整代码或模型证据写入学习历史；1.2.0 起也不会写入追问问题或回答，但不会擅自删除旧开发版本已经写入的 JSONL。如需消除旧记录，请升级后使用侧栏“更多… → 隐私与数据 → 清除全部本地学习记录”。
 

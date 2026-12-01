@@ -44,6 +44,11 @@ dependencies {
         testFramework(TestFrameworkType.Plugin.Java)
     }
 
+    // The Windows artifact supplies the SWT/AWT bridge and the WebView2 loader.
+    implementation("org.eclipse.platform:org.eclipse.swt.win32.win32.x86_64:3.126.0") {
+        isTransitive = false
+    }
+
     testImplementation("org.junit.jupiter:junit-jupiter:5.10.2")
     testImplementation("junit:junit:4.13.2")
     // IntelliJ 2024.1 的 JUnit5TestSessionListener 仍引用 junit.framework.TestCase。
@@ -61,11 +66,10 @@ intellijPlatform {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
         changeNotes = """
-            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-11-30</h3>
+            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-01</h3>
             <ul>
-                <li>Ask a question directly from code feedback and get beginner explanations that trace a small input.</li>
-                <li>Keep unsent questions while switching lessons and save playback positions in hours, minutes and seconds.</li>
-                <li>Choose a cited subtitle excerpt to revisit from the practice report.</li>
+                <li>Fix the Windows course player size on scaled displays and when resizing the tool window.</li>
+                <li>Resume from a saved timestamp or revisit a cited clip, with an external browser option.</li>
             </ul>
         """.trimIndent()
 

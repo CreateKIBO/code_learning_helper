@@ -17,6 +17,18 @@ class CourseWorkflowTest {
     private static final String VIDEO = "BV12J41137hu";
 
     @Test
+    void embeddedPlaybackPrefersCidAndUsesThePartForManualCourses() {
+        Lesson lesson = new Lesson(VIDEO, 71, 3, "Java");
+        assertEquals("https://player.bilibili.com/player.html?bvid=" + VIDEO + "&cid=71&t=35&autoplay=1&danmaku=0",
+                BilibiliCourseSource.playerUrl(lesson, 35).toString());
+        lesson.cid = 0;
+        assertEquals("https://player.bilibili.com/player.html?bvid=" + VIDEO + "&p=3&t=0&autoplay=1&danmaku=0",
+                BilibiliCourseSource.playerUrl(lesson, -1).toString());
+        lesson.video = VIDEO + "&bvid=other";
+        assertThrows(IllegalArgumentException.class, () -> BilibiliCourseSource.playerUrl(lesson, 0));
+    }
+
+    @Test
     void refreshAndRestartKeepTheCorrectPartAndItsLearningState() throws Exception {
         CourseLibrary library = new CourseLibrary();
         Course course = library.addOrRefresh(twoParts());

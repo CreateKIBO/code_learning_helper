@@ -4,6 +4,7 @@ import com.codementor.course.CourseLibrary;
 import com.intellij.testFramework.EdtTestUtil;
 import com.intellij.testFramework.LightPlatformTestCase;
 
+import javax.swing.JButton;
 import javax.swing.JComboBox;
 import javax.swing.JTextArea;
 import java.awt.Component;
@@ -45,6 +46,47 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         });
     }
 
+    public void testOpenSeekCollapseAndSwitchPreserveStudyPosition() throws Throwable {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            var library = getProject().getService(CourseLibrary.class);
+            var saved = library.getState();
+            library.loadState(new CourseLibrary.LibraryState());
+            var course = new CourseLibrary.Course();
+            course.id = "java";
+            var first = new CourseLibrary.Lesson("BV12J41137hu", 10, 1, "数组");
+            first.seconds = 760;
+            first.assessment = "课程依据  [00:35] 数组下标";
+            course.lessons.add(first);
+            course.lessons.add(new CourseLibrary.Lesson("BV12J41137hu", 11, 2, "循环"));
+            library.addOrRefresh(course);
+            var panel = new CourseToolWindowPanel(getProject());
+            try {
+                var resume = (JButton) named(panel, "继续看");
+                assertNull(named(panel, "收起视频"));
+                resume.doClick();
+                var close = (JButton) named(panel, "收起视频");
+                assertNotNull(close);
+                assertNotNull(named(panel, "在浏览器打开"));
+                assertNotNull(named(panel, "向跟课导师提问"));
+                ((JButton) named(panel, "回看课程依据")).doClick();
+                assertEquals(760, first.seconds);
+                assertSame(close, named(panel, "收起视频"));
+                close.doClick();
+                assertNull(named(panel, "收起视频"));
+                resume.doClick();
+                ((JComboBox<?>) named(panel, "课节目录")).setSelectedIndex(1);
+                assertNull(named(panel, "收起视频"));
+                assertEquals(760, first.seconds);
+                resume.doClick();
+                panel.dispose();
+                assertNull(named(panel, "收起视频"));
+            } finally {
+                panel.dispose();
+                library.loadState(saved);
+            }
+        });
+    }
+
     private static Component named(Container parent, String name) {
         for (Component child : parent.getComponents()) {
             var accessible = child.getAccessibleContext();
@@ -55,6 +97,15 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
             }
         }
         return null;
+    }
+
+    public void testOriginalPageKeepsTopLevelNavigationOnSelectedVideo() {
+        var page = java.net.URI.create("https://www.bilibili.com/video/BV12J41137hu/?p=2&t=35");
+        assertTrue(WindowsVideoCanvas.sameCoursePage(page, "https://www.bilibili.com/video/BV12J41137hu?p=2"));
+        for (var target : List.of("https://www.bilibili.com.evil.invalid/video/BV12J41137hu/",
+                "https://www.bilibili.com/video/BV17F411T7Ao/", "file:///tmp/x", "invalid url")) {
+            assertFalse(WindowsVideoCanvas.sameCoursePage(page, target));
+        }
     }
 
     public void testPlaybackPositionSupportsHoursAndLegacyFormats() {

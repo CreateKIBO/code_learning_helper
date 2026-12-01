@@ -196,8 +196,8 @@ public final class BilibiliCourseSource {
         return result;
     }
 
-    public String subtitles(String video, int part, long cid) throws IOException {
-        if (!VIDEO.matcher(video).matches() || part < 1) throw new IOException("课节视频标识无效。");
+    public long resolveCid(String video, int part, long cid) throws IOException {
+        if (video == null || !VIDEO.matcher(video).matches() || part < 1) throw new IOException("课节视频标识无效。");
         if (cid <= 0) {
             JsonObject details = new JsonObject();
             details.add("pages", listData("/x/player/pagelist?bvid=" + video));
@@ -205,6 +205,11 @@ public final class BilibiliCourseSource {
                     .findFirst().map(entry -> entry.cid).orElse(0L);
         }
         if (cid <= 0) throw new IOException("无法定位这集的视频分 P。");
+        return cid;
+    }
+
+    public String subtitles(String video, int part, long cid) throws IOException {
+        cid = resolveCid(video, part, cid);
         JsonObject player = data("/x/player/v2?bvid=" + video + "&cid=" + cid);
         JsonArray tracks = array(object(player, "subtitle"), "subtitles");
         String selected = "";
@@ -248,11 +253,22 @@ public final class BilibiliCourseSource {
     }
 
     public static URI watchUrl(Lesson lesson, int seconds) {
-        if (!VIDEO.matcher(lesson.video).matches() || lesson.part < 1) {
-            throw new IllegalArgumentException("课节视频标识无效。");
-        }
+        validateVideo(lesson);
         return URI.create(WATCH + "/video/" + lesson.video + "/?p=" + lesson.part
                 + (seconds > 0 ? "&t=" + seconds : ""));
+    }
+
+    public static URI playerUrl(Lesson lesson, int seconds) {
+        validateVideo(lesson);
+        String part = lesson.cid > 0 ? "&cid=" + lesson.cid : "&p=" + lesson.part;
+        return URI.create("https://player.bilibili.com/player.html?bvid=" + lesson.video + part
+                + "&t=" + Math.max(0, seconds) + "&autoplay=1&danmaku=0");
+    }
+
+    private static void validateVideo(Lesson lesson) {
+        if (lesson.video == null || !VIDEO.matcher(lesson.video).matches() || lesson.part < 1) {
+            throw new IllegalArgumentException("课节视频标识无效。");
+        }
     }
 
     private static URI resolveLink(String input) throws IOException {
