@@ -1329,7 +1329,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         String id = begin("正在定位 Java 代码…");
         var promise = ReadAction.nonBlocking(action).withDocumentsCommitted(project).inSmartMode(project)
                 .expireWith(this)
-                .finishOnUiThread(ModalityState.nonModal(), captured -> complete(id, () -> {
+                .finishOnUiThread(ModalityState.NON_MODAL, captured -> complete(id, () -> {
                     if (captured != null && captured.changed()) setStatus("代码已修改，请重试。");
                     else success.accept(captured);
                 }))

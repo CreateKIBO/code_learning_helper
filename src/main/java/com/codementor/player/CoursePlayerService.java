@@ -14,6 +14,7 @@ import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationActivationListener;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Editor;
@@ -545,22 +546,31 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
             host.notesMessage(courseId, lessonId, "选中的代码超过 " + MAX_CODE_CHARS + " 字，请缩小选区。");
             return;
         }
+        SelectionNote note = ReadAction.compute(() -> selectionNote(project, editor, code));
+        if (note.error() != null) {
+            host.notesMessage(courseId, lessonId, note.error());
+        } else {
+            host.insertIntoNotes(courseId, lessonId, note.markdown());
+        }
+    }
+
+    private static SelectionNote selectionNote(Project project, Editor editor, String code) {
         PsiFile file = PsiDocumentManager.getInstance(project).getPsiFile(editor.getDocument());
-        if (file != null) {
-            var decision = OutboundRequestGuard.getInstance(project).evaluateFile(ProjectFilePath.resolve(project, file));
-            if (!decision.allowed()) {
-                host.notesMessage(courseId, lessonId, decision.reason());
-                return;
-            }
+        if (file == null) {
+            return new SelectionNote("\n" + MarkdownFence.block("", code, ""), null);
         }
-        String label = file == null ? "" : file.getName();
-        if (file != null) {
-            PsiMethod method = PsiTreeUtil.getParentOfType(file.findElementAt(editor.getSelectionModel().getSelectionStart()),
-                    PsiMethod.class, false);
-            if (method != null) label += " · " + method.getName() + "()";
-        }
-        String language = file != null && "JAVA".equalsIgnoreCase(file.getFileType().getName()) ? "java" : "";
-        host.insertIntoNotes(courseId, lessonId, "\n" + MarkdownFence.block(label, code, language));
+        var decision = OutboundRequestGuard.getInstance(project).evaluateFile(ProjectFilePath.resolve(project, file));
+        if (!decision.allowed()) return new SelectionNote(null, decision.reason());
+
+        String label = file.getName();
+        PsiMethod method = PsiTreeUtil.getParentOfType(file.findElementAt(editor.getSelectionModel().getSelectionStart()),
+                PsiMethod.class, false);
+        if (method != null) label += " · " + method.getName() + "()";
+        String language = "JAVA".equalsIgnoreCase(file.getFileType().getName()) ? "java" : "";
+        return new SelectionNote("\n" + MarkdownFence.block(label, code, language), null);
+    }
+
+    private record SelectionNote(String markdown, String error) {
     }
 
     @Override

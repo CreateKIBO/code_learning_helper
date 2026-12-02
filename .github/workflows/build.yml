@@ -49,3 +49,46 @@ jobs:
           path: build/distributions/*.zip
           if-no-files-found: error
           retention-days: 14
+
+  compatibility:
+    name: Plugin Verifier (${{ matrix.ide }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        ide:
+          - "IC:2023.1"
+          - "IC:2023.2"
+          - "IC:2023.3"
+          - "IC:2024.1"
+          - "IC:2024.2"
+          - "IC:2024.3"
+          - "IC:2025.1"
+          - "IC:2025.2"
+          - "IU:2025.3"
+          - "IU:2026.1"
+          - "IU:2026.2"
+          - "IU:2026.3"
+          - "IU:2026.3.0.1"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify Gradle Wrapper launcher
+        run: echo "76805e32c009c0cf0dd5d206bddc9fb22ea42e84db904b764f3047de095493f3  gradle/wrapper/gradle-wrapper.jar" | sha256sum --check --strict
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Verify plugin compatibility
+        env:
+          TARGET_IDE: ${{ matrix.ide }}
+        run: bash ./gradlew verifyPlugin "-PverificationIde=$TARGET_IDE"
+      - name: Upload verification report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plugin-verifier-${{ strategy.job-index }}
+          path: build/reports/pluginVerifier
+          if-no-files-found: ignore
+          retention-days: 14

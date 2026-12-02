@@ -5,7 +5,7 @@
     <vendor url="https://github.com/CreateKIBO/code_learning_helper">Kibo</vendor>
 
     <!-- ============ 兼容的 IDE 范围 ============ -->
-    <!-- 仅支持 IDEA 2024.1.x（241.*）。具体值由 Gradle 构建时注入，这里留空占位。 -->
+    <!-- 安装范围由 gradle.properties 指定。 -->
     <!-- idea-version 标签由 IntelliJ Platform Gradle Plugin 2.x 自动生成，不要手填 sinceBuild/untilBuild。 -->
 
     <!-- ============ 描述 ============ -->
@@ -27,6 +27,8 @@
     <!-- Java PSI 能力（PsiMethod / PsiClass）来自 com.intellij.java -->
     <depends>com.intellij.modules.platform</depends>
     <depends>com.intellij.java</depends>
+    <!-- JCEF 2026.2+ uses its own classloader. Earlier IDEA builds expose JCEF via the platform. -->
+    <depends optional="true" config-file="codementor-jcef.xml">com.intellij.modules.jcef</depends>
 
     <!-- ============ 扩展点注册 ============ -->
     <extensions defaultExtensionNs="com.intellij">

@@ -1,11 +1,11 @@
 # CodeMentor 安装与数据清理指南
 
-适用于 **CodeMentor 1.6.1**，兼容 **IntelliJ IDEA 2024.1.x**（`241.*`）。
+适用于 **CodeMentor 1.7.0**，兼容 **IntelliJ IDEA 2023.1–2026.3**（`231`–`263.*`）。
 
 ## 运行环境
 
-- **IDE**：IntelliJ IDEA 2024.1.x（Community / Ultimate）。
-- **源码构建**：需要 JDK 17；安装 ZIP 后使用 IDEA 自带的 JetBrains Runtime。
+- **IDE**：IntelliJ IDEA 2023.1–2026.3（Community、Ultimate 与统一版）。
+- **源码构建**：需要 JDK 17。安装 ZIP 后使用当前 IDEA 自带的 JetBrains Runtime。
 - **浮动播放器**：Windows x64 默认使用 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已预装）。其他系统或 WebView2 不可用时，会回退到 IDEA 内置 JCEF 窗口，再不行则交给系统浏览器打开。
 - **AI 模型**：需要自行准备 OpenAI 兼容接口的 API Key（默认预填智谱 `glm-5.2`，也可切换为 DeepSeek、通义千问、OpenAI、Gemini 或任意自定义地址）。
 
@@ -15,7 +15,7 @@
 
 1. 打开 `Settings / Preferences → Plugins`。
 2. 点击右上角齿轮图标，选择 `Install Plugin from Disk...`。
-3. 选中 `code-mentor-1.6.1.zip` 并按提示重启 IDEA。
+3. 选中 `code-mentor-1.7.0.zip` 并按提示重启 IDEA。
 
 ### 从源码构建
 
@@ -32,7 +32,7 @@ chmod +x ./gradlew
 ./gradlew clean test verifyPluginProjectConfiguration verifyPluginStructure buildPlugin
 ```
 
-构建完成后，安装包位于 `build/distributions/code-mentor-1.6.1.zip`。本地调试可直接运行 `.\gradlew.bat runIde` 启动沙箱 IDEA，不影响日常环境。
+构建完成后，安装包位于 `build/distributions/code-mentor-1.7.0.zip`。本地调试可直接运行 `.\gradlew.bat runIde` 启动沙箱 IDEA，不影响日常环境。
 
 ## 首次配置
 

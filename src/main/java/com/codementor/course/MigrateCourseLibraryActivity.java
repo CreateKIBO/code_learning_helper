@@ -44,6 +44,7 @@ public final class MigrateCourseLibraryActivity implements ProjectActivity {
     }
 
     private static void onEdt(Project project, Runnable action) {
-        ApplicationManager.getApplication().invokeLater(action, ModalityState.nonModal(), project.getDisposed());
+        ApplicationManager.getApplication().invokeLater(action, ModalityState.NON_MODAL,
+                ignored -> project.isDisposed());
     }
 }

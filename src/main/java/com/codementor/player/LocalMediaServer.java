@@ -264,7 +264,8 @@ public final class LocalMediaServer implements Disposable {
         }
     }
 
-    static long @Nullable [] parseByteRange(String header, long total) {
+    @Nullable
+    static long[] parseByteRange(String header, long total) {
         if (total <= 0 || header == null) return null;
         String value = header.strip();
         if (!value.regionMatches(true, 0, "bytes=", 0, 6)) return null;

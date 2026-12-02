@@ -1,4 +1,5 @@
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import org.jetbrains.intellij.platform.gradle.tasks.VerifyPluginTask
 
 // ============================================================
 //  CodeMentor — IntelliJ 插件构建脚本
@@ -32,7 +33,8 @@ repositories {
 // ---- 依赖 ----
 dependencies {
     intellijPlatform {
-        // 目标 IDE：IDEA 社区版 2024.1.1（来自 gradle.properties）
+        // Gradle 插件 2.18 的最低开发平台是 2023.3，保留现有 JBR 17 测试基准。
+        // 2023.1/2023.2 以及后续版本由 Plugin Verifier 校验同一个 ZIP。
         intellijIdeaCommunity(property("platformVersion") as String)
 
         // 依赖 Java 插件：提供 PsiMethod / PsiClass 等 Java PSI 能力（本项目核心）
@@ -68,6 +70,7 @@ intellijPlatform {
         changeNotes = """
             <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-02</h3>
             <ul>
+                <li>Expanded IntelliJ IDEA installation range to 2023.1–2026.3.</li>
                 <li>Reduced memory usage and UI stutter across the course library cache, review cache, editor listener, floating player, and sidebars.</li>
                 <li>Fixed Bilibili clean-mode video viewport offset when switching episodes and added manual inactive opacity adjustment with live preview.</li>
                 <li>Fixed a Windows IDEA crash when Continue Learning created the floating player’s notes controls.</li>
@@ -77,15 +80,28 @@ intellijPlatform {
         """.trimIndent()
 
         ideaVersion {
-            // 仅支持 2024.1.x（241.*），不跨大版本（个人本地工具，按需收窄）
             sinceBuild = providers.gradleProperty("pluginSinceBuild")
             untilBuild = providers.gradleProperty("pluginUntilBuild")
         }
     }
 
     pluginVerification {
+        // Older IDEs expose JCEF in the platform and have no optional JCEF plugin to resolve.
+        failureLevel = listOf(
+            VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
+            VerifyPluginTask.FailureLevel.INVALID_PLUGIN,
+        )
         ides {
-            current()
+            val localIde = providers.gradleProperty("verificationIdePath").orNull
+            val target = providers.gradleProperty("verificationIde").orNull
+            when {
+                localIde != null -> local(file(localIde))
+                target != null -> {
+                    val (product, release) = target.split(':', limit = 2)
+                    create(product, release)
+                }
+                else -> current()
+            }
         }
     }
 }
@@ -93,9 +109,8 @@ intellijPlatform {
 tasks {
     withType<JavaCompile>().configureEach {
         options.encoding = "UTF-8"
-        // 生成插件时使用平台 JDK 17
-        sourceCompatibility = "17"
-        targetCompatibility = "17"
+        // 2023.x 和 2024.1 的 IDE 仍运行在 Java 17。
+        options.release.set(17)
     }
 
     processResources {

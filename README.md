@@ -3,8 +3,8 @@
   <h1>CodeMentor</h1>
   <p><strong>面向 IntelliJ IDEA 的 Java / JavaWeb 代码导师与浮动跟课播放器</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.6.1-2ea44f" alt="Version 1.6.1" />
-    <img src="https://img.shields.io/badge/IntelliJ%20IDEA-2024.1.x-087cfa" alt="IntelliJ IDEA 2024.1.x" />
+    <img src="https://img.shields.io/badge/version-1.7.0-2ea44f" alt="Version 1.7.0" />
+    <img src="https://img.shields.io/badge/IntelliJ%20IDEA-2023.1%E2%80%932026.3-087cfa" alt="IntelliJ IDEA 2023.1–2026.3" />
     <img src="https://img.shields.io/badge/Java-17%2B-orange" alt="Java 17+" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 License" /></a>
   </p>
@@ -106,13 +106,16 @@ CodeMentor 将 **Java 代码辅导** 与 **课程跟学工具** 整合到 Intell
 
 | 项目 | 要求 |
 |------|------|
-| **IntelliJ IDEA** | `2024.1.x`（build `241.*`，Community / Ultimate 均可） |
+| **适用的 IntelliJ IDEA 版本** | 2023.1–2026.3，包含各版本线的补丁版本（build `231`–`263.*`）。适用于 Community、Ultimate 及 2025.3 起的统一版。 |
+| **推荐的 IntelliJ IDEA 版本** | **2024.1.1**。这是 CodeMentor 日常构建和测试所用的版本，Windows 上已验证浮动播放器。 |
 | **浮动播放器** | Windows x64 默认使用内置 WebView2；macOS / Linux 或 WebView2 不可用时自动回退至 IDEA 内置 JCEF 或系统浏览器 |
 | **AI 模型（可选）** | 任意 OpenAI 兼容的 Chat Completions 接口与 API Key（仅 AI 辅导与问答需要） |
 
+目前 **2023.1** 和 **2024.1.1** 已通过 Plugin Verifier 二进制兼容性检查。其他版本线的检查由 GitHub Actions 矩阵跟踪。可在 IDEA 的 **Help → About** 查看自己的构建号。[JetBrains 构建号对照表](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)
+
 ### 安装插件
 
-1. 从 [Releases](https://github.com/CreateKIBO/code_learning_helper/releases) 下载最新离线包 `code-mentor-1.6.1.zip`（或按下方[开发者指南](#开发者指南)自行构建）。
+1. 从 [Releases](https://github.com/CreateKIBO/code_learning_helper/releases) 下载最新离线包 `code-mentor-1.7.0.zip`（或按下方[开发者指南](#开发者指南)自行构建）。
 2. 在 IDEA 中打开 `Settings / Preferences → Plugins`，点击右上角 `⚙` 选择 **Install Plugin from Disk...**。
 3. 选中下载的 ZIP 文件，按提示重启 IDEA。
 
@@ -172,7 +175,16 @@ chmod +x ./gradlew
 ./gradlew clean test verifyPluginStructure buildPlugin
 ```
 
-构建完成后，离线安装包生成在 `build/distributions/code-mentor-1.6.1.zip`。启动独立沙箱 IDEA 调试：
+GitHub Actions 用 Plugin Verifier 分别检查各 IDEA 功能版本线。也可以指定单个目标复查。
+
+```powershell
+.\gradlew.bat verifyPlugin '-PverificationIde=IC:2023.1'
+.\gradlew.bat verifyPlugin '-PverificationIde=IU:2026.3'
+```
+
+已有目标 IDE 时，可用 `-PverificationIdePath=<IDEA 安装目录>` 验证本机安装。
+
+构建完成后，离线安装包生成在 `build/distributions/code-mentor-1.7.0.zip`。启动独立沙箱 IDEA 调试：
 
 ```powershell
 .\gradlew.bat runIde
