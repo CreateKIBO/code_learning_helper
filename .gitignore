@@ -23,6 +23,8 @@ gradle-app.setting
 # ===== 工具会话目录 =====
 .zcode/
 .mimosa/
+.v2c/
+.video_agent/
 
 # ===== 日志 / 临时文件 =====
 *.log
