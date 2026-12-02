@@ -77,13 +77,13 @@ public final class CodeMentorConfigurable implements Configurable {
 
         addLabel(panel, gbc, 0, "API Key：");
         apiKeyField = new JPasswordField();
-        apiKeyField.setToolTipText("留空表示不修改；API Key 仅保存到 IntelliJ PasswordSafe。");
+        apiKeyField.setToolTipText("留空表示保持当前密钥不变；仅保存在 IntelliJ PasswordSafe。");
         apiKeyField.getAccessibleContext().setAccessibleName("CodeMentor API Key");
         addWide(panel, gbc, 0, apiKeyField);
 
-        apiKeyStatusLabel = new JBLabel("正在检查已保存的 API Key…");
+        apiKeyStatusLabel = new JBLabel("正在检查 API Key…");
         addWide(panel, gbc, 1, apiKeyStatusLabel);
-        clearApiKeyCheckBox = new JBCheckBox("删除 PasswordSafe 中已保存的 API Key");
+        clearApiKeyCheckBox = new JBCheckBox("清除已保存的 API Key");
         clearApiKeyCheckBox.addActionListener(event -> {
             boolean deleting = clearApiKeyCheckBox.isSelected();
             if (deleting) {
@@ -95,24 +95,23 @@ public final class CodeMentorConfigurable implements Configurable {
         });
         addWide(panel, gbc, 2, clearApiKeyCheckBox);
 
-        addLabel(panel, gbc, 3, "常用模型预设：");
+        addLabel(panel, gbc, 3, "模型预设：");
         presetCombo = new JComboBox<>(ModelProviderPreset.values());
-        presetCombo.setToolTipText("只填充 API 地址和模型名；API Key 保持空白。");
+        presetCombo.setToolTipText("只填入预设的接口地址和模型名，不改动 API Key。");
         presetCombo.addActionListener(event -> applySelectedPreset());
         addWide(panel, gbc, 3, presetCombo);
 
-        addLabel(panel, gbc, 4, "API 根地址或完整地址：");
+        addLabel(panel, gbc, 4, "接口地址：");
         apiUrlField = new JBTextField();
         apiUrlField.setToolTipText(
-                "可填写 https://api.deepseek.com、以 /v1 结尾的 Base URL，"
-                        + "或完整 /chat/completions 地址；更换地址后需重新授权当前项目。");
+                "支持域名（如 https://api.deepseek.com）、/v1 地址或完整 /chat/completions 地址；"
+                        + "更换地址后需重新授权当前项目。");
         addWide(panel, gbc, 4, apiUrlField);
 
         addLabel(panel, gbc, 5, "模型：");
         modelField = new JBTextField();
         modelField.setToolTipText(
-                "默认 glm-5.2；DeepSeek 官方当前可使用 deepseek-v4-flash"
-                        + " 或 deepseek-v4-pro。");
+                "默认 glm-5.2；DeepSeek 官方可使用 deepseek-v4-flash 或 deepseek-v4-pro。");
         addWide(panel, gbc, 5, modelField);
         attachPresetSync(apiUrlField);
         attachPresetSync(modelField);
@@ -121,21 +120,21 @@ public final class CodeMentorConfigurable implements Configurable {
         levelCombo = new JComboBox<>(CodeMentorSettings.TeachingLevel.values());
         addWide(panel, gbc, 6, levelCombo);
 
-        enableReviewCheckBox = new JBCheckBox("启用 CodeMentor 评审与学习功能");
+        enableReviewCheckBox = new JBCheckBox("启用代码导师功能");
         enableReviewCheckBox.addActionListener(event -> updateDependentControls());
         addWide(panel, gbc, 7, enableReviewCheckBox);
         enableSaveReviewCheckBox = new JBCheckBox(
-                "保存 Java 文件时评审最后编辑的方法（默认关闭）");
+                "保存 Java 文件时自动评审最近编辑的方法（默认关闭）");
         addWide(panel, gbc, 8, enableSaveReviewCheckBox);
-        previewEveryRequestCheckBox = new JBCheckBox("每次手动评审或解释前显示完整脱敏预览");
+        previewEveryRequestCheckBox = new JBCheckBox("每次手动分析前都先预览发送内容");
         addWide(panel, gbc, 9, previewEveryRequestCheckBox);
         allowInsecureLocalEndpointCheckBox = new JBCheckBox(
-                "允许 HTTP 本机回环端点（仅 localhost / 127.0.0.0/8 / ::1）");
+                "允许本机 HTTP 接口（仅 localhost / 127.x / ::1）");
         allowInsecureLocalEndpointCheckBox.setToolTipText(
-                "仅用于本机模型或调试代理；非本机地址仍必须使用 HTTPS。");
+                "仅用于本地模型或本机代理，非本机地址仍要求 HTTPS。");
         addWide(panel, gbc, 10, allowInsecureLocalEndpointCheckBox);
 
-        addWide(panel, gbc, 11, new JBLabel("自定义排除模式（每行或分号分隔）："));
+        addWide(panel, gbc, 11, new JBLabel("排除文件规则（每行或分号分隔）："));
         excludedPatternsArea = new JBTextArea(5, 44);
         excludedPatternsArea.setLineWrap(false);
         excludedPatternsArea.setToolTipText(
@@ -151,9 +150,9 @@ public final class CodeMentorConfigurable implements Configurable {
         JPanel actions = new JPanel();
         testConnectionButton = new JButton("测试连接");
         testConnectionButton.setToolTipText(
-                "发送固定的合成导师 JSON 提示，不读取或发送项目代码");
+                "发一条最小测试请求检查接口和模型是否可用，不会读取项目代码");
         testConnectionButton.addActionListener(event -> testConnection());
-        JButton revokeConsentButton = new JButton("撤销已打开项目的发送授权");
+        JButton revokeConsentButton = new JButton("撤销已打开项目的授权");
         revokeConsentButton.addActionListener(event -> revokeOpenProjectConsent());
         actions.add(testConnectionButton);
         actions.add(revokeConsentButton);
@@ -163,7 +162,7 @@ public final class CodeMentorConfigurable implements Configurable {
         panel.add(actions, gbc);
 
         connectionStatusLabel = new JBLabel(
-                "测试结果会显示在这里；测试不读取或发送项目代码。");
+                "点击「测试连接」检查当前配置，测试不会读取或发送项目代码。");
         connectionStatusLabel.setForeground(JBColor.GRAY);
         connectionStatusLabel.getAccessibleContext().setAccessibleName("模型连接测试状态");
         gbc.gridy = 14;
@@ -171,8 +170,8 @@ public final class CodeMentorConfigurable implements Configurable {
 
         JBLabel hint = new JBLabel(
                 "<html><body style='width:520px'><hr>"
-                        + "API Key 不会写入项目或普通设置文件。代码只会在项目授权后发送；"
-                        + "更换端点会自动使旧授权失效。项目外文件和排除文件不会采集。"
+                        + "API Key 仅保存在 PasswordSafe，不会写入项目文件。首次向新接口发送代码前会弹出预览确认，"
+                        + "更换接口后旧授权自动失效，项目外和命中排除规则的文件不会被读取。"
                         + "</body></html>");
         gbc.gridy = 15;
         panel.add(hint, gbc);
@@ -286,7 +285,7 @@ public final class CodeMentorConfigurable implements Configurable {
         clearApiKeyCheckBox.setSelected(false);
         apiKeyField.setEnabled(true);
         if (connectionStatusLabel != null) {
-            connectionStatusLabel.setText("测试结果会显示在这里，不会打断当前设置流程。");
+            connectionStatusLabel.setText("点击「测试连接」检查当前配置，测试不会读取或发送项目代码。");
             connectionStatusLabel.setForeground(JBColor.GRAY);
             connectionStatusLabel.setToolTipText(null);
         }
@@ -325,7 +324,7 @@ public final class CodeMentorConfigurable implements Configurable {
     private void refreshApiKeyStatus() {
         cancel(apiKeyStatusFuture);
         long expectedGeneration = apiKeyStatusGeneration.incrementAndGet();
-        if (apiKeyStatusLabel != null) apiKeyStatusLabel.setText("正在检查已保存的 API Key…");
+        if (apiKeyStatusLabel != null) apiKeyStatusLabel.setText("正在检查 API Key…");
         try {
             apiKeyStatusFuture = AppExecutorUtil.getAppExecutorService().submit(() -> {
                 Boolean configured;
@@ -343,7 +342,7 @@ public final class CodeMentorConfigurable implements Configurable {
                     apiKeyStatusLabel.setText(configuredStatus == null
                             ? "无法读取 PasswordSafe 状态"
                             : configuredStatus
-                                    ? "已在 PasswordSafe 中配置（不会回填显示）"
+                                    ? "已保存（存于 PasswordSafe，不会明文回填）"
                                     : "尚未配置");
                 });
             });
@@ -422,8 +421,7 @@ public final class CodeMentorConfigurable implements Configurable {
             }
         }
         Messages.showInfoMessage(
-                "已撤销 " + revoked + " 个已打开项目的发送授权。"
-                        + "下次手动评审或解释前会重新确认；其他模型操作会先被拒绝。",
+                "已撤销 " + revoked + " 个已打开项目的发送授权，下次手动分析前会重新弹出预览确认。",
                 "CodeMentor");
     }
 

@@ -23,13 +23,16 @@ import org.eclipse.swt.layout.GridData;
 import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.layout.RowData;
 import org.eclipse.swt.layout.RowLayout;
+import org.eclipse.swt.widgets.Button;
 import org.eclipse.swt.widgets.Canvas;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
+import org.eclipse.swt.widgets.Label;
 import org.eclipse.swt.widgets.Menu;
 import org.eclipse.swt.widgets.MenuItem;
 import org.eclipse.swt.widgets.Monitor;
+import org.eclipse.swt.widgets.Scale;
 import org.eclipse.swt.widgets.Shell;
 
 import java.awt.GraphicsEnvironment;
@@ -49,7 +52,7 @@ import java.util.Set;
 final class WindowsFloatingPlayer implements CoursePlayerHost {
     private static final Logger LOG = Logger.getInstance(WindowsFloatingPlayer.class);
     private static final Set<String> KINDS = Set.of("playing", "paused", "clean-on", "clean-off", "clean-unavailable");
-    private static final int TRANSLUCENT_ALPHA = 209; // about 82%
+    private static final int FADE_STEP_MS = 24;
     private static final int MAX_POPUPS = 3;
 
     private final WindowsVideoRuntime runtime;
@@ -72,6 +75,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     private ToolbarChip pinToggle;
     private ToolbarChip cleanToggle;
     private ToolbarChip notesToggle;
+    private ToolbarChip moreChip;
     private SashForm sash;
     private Browser browser;
     private BrowserFunction bridge;
@@ -88,9 +92,22 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     private int videoWidthBeforeNotes;
     private final List<Shell> popups = new ArrayList<>();
     private final List<Color> themeColors = new ArrayList<>();
+    private Color themeBg;
+    private Color themeFg;
+    private Color themeMuted;
+    private Color themeDivider;
+    private Color themeHoverBg;
+    private Color themeActiveBg;
+    private Color themeActiveBorder;
+    private Theme appliedTheme;
+    private Shell opacityPopover;
+    private int currentAlpha = 255;
+    private int targetAlpha = 255;
     private final Runnable topmostCheck = this::applyTopmost;
     private final Runnable boundsSave = this::saveBounds;
     private final Runnable opacityPoll = this::pollOpacity;
+    private final Runnable fadeStep = this::stepFade;
+    private final Runnable opacitySave = this::savePreferences;
     private final Runnable resizeNudge = this::nudgePageResize;
 
     WindowsFloatingPlayer(WindowsVideoRuntime runtime, Callbacks callbacks, String bridgeName) {
@@ -147,11 +164,17 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         swt(() -> {
             if (!ready()) return;
             if (shell.isVisible()) {
+                closeOpacityPopover();
+                display.timerExec(-1, opacityPoll);
+                display.timerExec(-1, fadeStep);
                 notes.flushPending();
                 shell.setVisible(false);
             } else {
                 WindowsWin32.showWithoutActivating(shell);
                 applyTopmost();
+                if (preferences.translucent() && display.getActiveShell() != shell) {
+                    display.timerExec(180, opacityPoll);
+                }
             }
         });
     }
@@ -340,8 +363,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
                 () -> setCleanMode(cleanToggle.getSelection()));
         notesToggle = chip("笔记", true, "展开或收起课程笔记与字幕侧栏",
                 () -> setNotesOpen(notesToggle.getSelection()));
-        ToolbarChip[] moreRef = new ToolbarChip[1];
-        moreRef[0] = chip("更多 ▾", false, "置顶方式、视频尺寸、半透明、系统浏览器", () -> showMenu(moreRef[0]));
+        moreChip = chip("更多 ▾", false, "置顶方式、视频尺寸、失焦透明度、系统浏览器", () -> showMenu(moreChip));
     }
 
     private void syncToolbarToggles() {
@@ -404,6 +426,22 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         }
     }
 
+    private void fillOpacityMenu(Menu menu) {
+        int current = preferences.inactiveOpacityPercent();
+        for (int preset : PlayerPreferences.OPACITY_PRESETS) {
+            MenuItem item = new MenuItem(menu, SWT.RADIO);
+            item.setText(preset + "% 不透明" + (preset == PlayerPreferences.DEFAULT_INACTIVE_OPACITY_PERCENT ? "（默认）" : ""));
+            item.setSelection(preferences.translucent() && current == preset);
+            item.addListener(SWT.Selection, event -> {
+                if (item.getSelection()) setInactiveOpacity(preset, true);
+            });
+        }
+        new MenuItem(menu, SWT.SEPARATOR);
+        MenuItem custom = new MenuItem(menu, SWT.PUSH);
+        custom.setText("滑块微调与实时预览…");
+        custom.addListener(SWT.Selection, event -> display.asyncExec(() -> showOpacityPopover(moreChip)));
+    }
+
     private void fillOverflowMenu(Menu menu) {
         MenuItem pinItem = new MenuItem(menu, SWT.CASCADE);
         pinItem.setText("置顶方式");
@@ -417,9 +455,17 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         fillSizeMenu(sizeMenu);
         new MenuItem(menu, SWT.SEPARATOR);
         MenuItem translucent = new MenuItem(menu, SWT.CHECK);
-        translucent.setText("失去焦点时半透明");
+        translucent.setText("失去焦点时半透明（" + preferences.inactiveOpacityPercent() + "%）");
         translucent.setSelection(preferences.translucent());
         translucent.addListener(SWT.Selection, event -> setTranslucent(translucent.getSelection()));
+        MenuItem opacityItem = new MenuItem(menu, SWT.CASCADE);
+        opacityItem.setText("失焦透明度");
+        Menu opacityMenu = new Menu(menu);
+        opacityItem.setMenu(opacityMenu);
+        fillOpacityMenu(opacityMenu);
+        MenuItem adjustOpacity = new MenuItem(menu, SWT.PUSH);
+        adjustOpacity.setText("手动调节透明度滑块…");
+        adjustOpacity.addListener(SWT.Selection, event -> display.asyncExec(() -> showOpacityPopover(moreChip)));
         boolean local = request != null && request.local();
         if (!local) {
             MenuItem cleanItem = new MenuItem(menu, SWT.CHECK);
@@ -436,6 +482,170 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
             reveal.setText("打开视频所在文件夹");
             reveal.addListener(SWT.Selection, event -> edt(callbacks::openLocalFolder));
         }
+    }
+
+    /** Theme-aware floating popover with a live-preview opacity slider and quick presets. */
+    private void showOpacityPopover(Control anchor) {
+        if (!ready()) return;
+        if (opacityPopover != null && !opacityPopover.isDisposed()) {
+            closeOpacityPopover();
+            return;
+        }
+        display.timerExec(-1, opacityPoll);
+        display.timerExec(-1, fadeStep);
+
+        Shell popover = new Shell(shell, SWT.NO_TRIM | SWT.ON_TOP);
+        opacityPopover = popover;
+        FillLayout outerLayout = new FillLayout();
+        outerLayout.marginWidth = 1;
+        outerLayout.marginHeight = 1;
+        popover.setLayout(outerLayout);
+        if (themeDivider != null) popover.setBackground(themeDivider);
+
+        Composite card = new Composite(popover, SWT.NONE);
+        GridLayout layout = new GridLayout(1, false);
+        layout.marginWidth = 12;
+        layout.marginHeight = 10;
+        layout.verticalSpacing = 8;
+        card.setLayout(layout);
+        if (themeBg != null) card.setBackground(themeBg);
+        if (themeFg != null) card.setForeground(themeFg);
+
+        Composite header = new Composite(card, SWT.NONE);
+        header.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        GridLayout headerLayout = new GridLayout(2, false);
+        headerLayout.marginWidth = 0;
+        headerLayout.marginHeight = 0;
+        header.setLayout(headerLayout);
+        if (themeBg != null) header.setBackground(themeBg);
+
+        Label heading = new Label(header, SWT.NONE);
+        heading.setText("失去焦点时的不透明度");
+        if (themeBg != null) heading.setBackground(themeBg);
+        if (themeFg != null) heading.setForeground(themeFg);
+
+        Label valueLabel = new Label(header, SWT.RIGHT);
+        valueLabel.setLayoutData(new GridData(SWT.END, SWT.CENTER, true, false));
+        valueLabel.setText(preferences.inactiveOpacityPercent() + "%");
+        if (themeBg != null) valueLabel.setBackground(themeBg);
+        if (themeFg != null) valueLabel.setForeground(themeFg);
+
+        Scale scale = new Scale(card, SWT.HORIZONTAL);
+        GridData scaleData = new GridData(SWT.FILL, SWT.CENTER, true, false);
+        scaleData.widthHint = 224;
+        scale.setLayoutData(scaleData);
+        scale.setMinimum(PlayerPreferences.MIN_OPACITY_PERCENT);
+        scale.setMaximum(PlayerPreferences.MAX_OPACITY_PERCENT);
+        scale.setIncrement(5);
+        scale.setPageIncrement(10);
+        scale.setSelection(preferences.inactiveOpacityPercent());
+        if (themeBg != null) scale.setBackground(themeBg);
+        if (themeFg != null) scale.setForeground(themeFg);
+
+        Button enabledCheck = new Button(card, SWT.CHECK);
+        enabledCheck.setText("启用失焦半透明（鼠标移入自动恢复清晰）");
+        enabledCheck.setSelection(preferences.translucent());
+        if (themeBg != null) enabledCheck.setBackground(themeBg);
+        if (themeFg != null) enabledCheck.setForeground(themeFg);
+
+        Composite presets = new Composite(card, SWT.NONE);
+        presets.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
+        RowLayout presetRow = new RowLayout(SWT.HORIZONTAL);
+        presetRow.marginLeft = 0;
+        presetRow.marginRight = 0;
+        presetRow.marginTop = 0;
+        presetRow.marginBottom = 0;
+        presetRow.spacing = 4;
+        presets.setLayout(presetRow);
+        if (themeBg != null) presets.setBackground(themeBg);
+
+        List<ToolbarChip> presetChips = new ArrayList<>();
+        Runnable syncPresetSelection = () -> {
+            int current = preferences.inactiveOpacityPercent();
+            for (ToolbarChip chip : presetChips) {
+                chip.setSelection(preferences.translucent() && (current + "%").equals(chip.getText()));
+            }
+        };
+        for (int preset : new int[]{35, 50, 65, 75, 90}) {
+            ToolbarChip chip = new ToolbarChip(presets, preset + "%", false, "设为 " + preset + "% 不透明", () -> {
+                preferences = preferences.withTranslucent(true).withInactiveOpacityPercent(preset);
+                enabledCheck.setSelection(true);
+                scale.setSelection(preset);
+                valueLabel.setText(preset + "%");
+                syncPresetSelection.run();
+                setShellAlphaImmediate(preferences.inactiveAlpha());
+                display.timerExec(250, opacitySave);
+            });
+            chip.applyTheme(themeBg, themeFg, themeMuted, themeHoverBg, themeActiveBg, themeActiveBorder);
+            presetChips.add(chip);
+        }
+        syncPresetSelection.run();
+
+        Label hint = new Label(card, SWT.NONE);
+        hint.setText("拖动滑块即可实时预览窗口透明效果 · Esc 关闭");
+        if (themeBg != null) hint.setBackground(themeBg);
+        if (themeMuted != null) hint.setForeground(themeMuted);
+
+        scale.addListener(SWT.Selection, event -> {
+            int percent = PlayerPreferences.clampOpacityPercent(scale.getSelection());
+            preferences = preferences.withTranslucent(true).withInactiveOpacityPercent(percent);
+            enabledCheck.setSelection(true);
+            valueLabel.setText(percent + "%");
+            syncPresetSelection.run();
+            setShellAlphaImmediate(preferences.inactiveAlpha());
+            display.timerExec(250, opacitySave);
+        });
+        enabledCheck.addListener(SWT.Selection, event -> {
+            boolean enabled = enabledCheck.getSelection();
+            preferences = preferences.withTranslucent(enabled);
+            syncPresetSelection.run();
+            setShellAlphaImmediate(enabled ? preferences.inactiveAlpha() : 255);
+            display.timerExec(250, opacitySave);
+        });
+
+        popover.addListener(SWT.Traverse, event -> {
+            if (event.detail == SWT.TRAVERSE_ESCAPE || event.detail == SWT.TRAVERSE_RETURN) {
+                event.doit = false;
+                closeOpacityPopover();
+            }
+        });
+        popover.addListener(SWT.Deactivate, event -> display.asyncExec(this::closeOpacityPopover));
+        popover.addListener(SWT.Dispose, event -> {
+            if (opacityPopover == popover) opacityPopover = null;
+            if (display != null && !display.isDisposed()) {
+                display.timerExec(-1, opacitySave);
+                savePreferences();
+                display.asyncExec(() -> {
+                    if (!ready()) return;
+                    applyTopmost();
+                    if (!preferences.translucent() || display.getActiveShell() == shell) {
+                        setTargetAlpha(255);
+                    } else if (shell.isVisible() && !shell.getMinimized()) {
+                        display.timerExec(120, opacityPoll);
+                    }
+                });
+            }
+        });
+
+        popover.pack();
+        Point popSize = popover.getSize();
+        Point anchorPos = anchor != null && !anchor.isDisposed()
+                ? anchor.toDisplay(anchor.getSize().x - popSize.x, anchor.getSize().y + 4)
+                : new Point(shell.getBounds().x + shell.getBounds().width - popSize.x - 12, shell.getBounds().y + 40);
+        Rectangle monitorArea = (shell.getMonitor() == null ? display.getPrimaryMonitor() : shell.getMonitor()).getClientArea();
+        int x = Math.max(monitorArea.x + 4, Math.min(anchorPos.x, monitorArea.x + monitorArea.width - popSize.x - 4));
+        int y = Math.max(monitorArea.y + 4, Math.min(anchorPos.y, monitorArea.y + monitorArea.height - popSize.y - 4));
+        popover.setLocation(x, y);
+        if (preferences.translucent()) setShellAlphaImmediate(preferences.inactiveAlpha());
+        popover.open();
+        scale.setFocus();
+    }
+
+    private void closeOpacityPopover() {
+        if (opacityPopover != null && !opacityPopover.isDisposed()) {
+            opacityPopover.dispose();
+        }
+        opacityPopover = null;
     }
 
     private void installBrowser() {
@@ -566,20 +776,25 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     }
 
     private void apply(OpenRequest next) {
+        String previousLessonId = request == null ? null : request.lessonId();
         request = next;
+        if (next.theme() != null && !next.theme().equals(appliedTheme)) {
+            applyTheme(next.theme());
+        }
         syncToolbarToggles();
-        title.setText(next.lessonTitle());
+        title.setText(escapeMnemonic(next.lessonTitle()));
         title.setToolTipText(next.courseTitle() + " · " + next.lessonTitle());
         shell.setText(next.lessonTitle() + " - CodeMentor 课程播放器");
         previous.setEnabled(next.hasPrevious());
         this.next.setEnabled(next.hasNext());
         notes.showLesson(next.courseId(), next.lessonId(), next.lessonTitle());
         boolean newSession = generation != next.generation();
+        boolean lessonChanged = !next.lessonId().equals(previousLessonId);
         generation = next.generation();
         if (next.seekInPlace()) {
             if (newSession) lastSampleSeconds = -1;
             if (next.seconds() >= 0) browser.execute(BilibiliPageScripts.seekTo(next.seconds()));
-            if (newSession) injectPageScripts();
+            if (newSession || lessonChanged) injectPageScripts();
         } else {
             lastSampleSeconds = -1;
             updatePlayPauseLabel(false);
@@ -595,21 +810,42 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
 
     private void installShellListeners() {
         shell.addListener(SWT.Close, event -> {
+            closeOpacityPopover();
             if (notes != null) notes.flushPending();
             for (Shell popup : List.copyOf(popups)) if (!popup.isDisposed()) popup.dispose();
             saveBounds();
         });
         shell.addListener(SWT.Dispose, event -> finishClose());
         shell.addListener(SWT.Activate, event -> {
-            shell.setAlpha(255);
+            display.timerExec(-1, opacityPoll);
+            if (opacityPopover == null || opacityPopover.isDisposed()) {
+                setTargetAlpha(255);
+            }
             applyTopmost();
         });
         shell.addListener(SWT.Deactivate, event -> {
             display.timerExec(300, topmostCheck);
-            if (preferences.translucent()) display.timerExec(250, opacityPoll);
+            if (opacityPopover != null && !opacityPopover.isDisposed()) return;
+            if (preferences.translucent() && shell.isVisible() && !shell.getMinimized()) {
+                display.timerExec(180, opacityPoll);
+            }
         });
-        shell.addListener(SWT.Move, event -> display.timerExec(600, boundsSave));
+        shell.addListener(SWT.Iconify, event -> {
+            closeOpacityPopover();
+            display.timerExec(-1, opacityPoll);
+            display.timerExec(-1, fadeStep);
+        });
+        shell.addListener(SWT.Deiconify, event -> {
+            if (preferences.translucent() && display.getActiveShell() != shell) {
+                display.timerExec(180, opacityPoll);
+            }
+        });
+        shell.addListener(SWT.Move, event -> {
+            closeOpacityPopover();
+            display.timerExec(600, boundsSave);
+        });
         shell.addListener(SWT.Resize, event -> {
+            closeOpacityPopover();
             display.timerExec(600, boundsSave);
             display.timerExec(120, resizeNudge);
         });
@@ -618,15 +854,37 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     private void finishClose() {
         if (closed) return;
         closed = true;
+        closeOpacityPopover();
         if (display != null && !display.isDisposed()) {
             display.timerExec(-1, topmostCheck);
             display.timerExec(-1, boundsSave);
             display.timerExec(-1, opacityPoll);
+            display.timerExec(-1, fadeStep);
+            display.timerExec(-1, opacitySave);
             display.timerExec(-1, resizeNudge);
         }
         if (bridge != null && !bridge.isDisposed()) bridge.dispose();
         for (Color allocated : themeColors) if (!allocated.isDisposed()) allocated.dispose();
         themeColors.clear();
+        themeBg = null;
+        themeFg = null;
+        themeMuted = null;
+        themeDivider = null;
+        themeHoverBg = null;
+        themeActiveBg = null;
+        themeActiveBorder = null;
+        chips.clear();
+        separators.clear();
+        popups.clear();
+        appliedTheme = null;
+        request = null;
+        notes = null;
+        sash = null;
+        toolbar = null;
+        toolbarDivider = null;
+        title = null;
+        commands = null;
+        moreChip = null;
         browser = null;
         edt(() -> callbacks.closed(this));
     }
@@ -639,8 +897,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
 
     private void setPinMode(PlayerPreferences.PinMode mode) {
         if (mode != PlayerPreferences.PinMode.NEVER) lastActivePin = mode;
-        preferences = new PlayerPreferences.Snapshot(preferences.bounds(), mode, preferences.notesWidth(),
-                preferences.notesOpen(), preferences.translucent(), preferences.cleanMode(), preferences.pauseWhileNotes());
+        preferences = preferences.withPin(mode);
         syncToolbarToggles();
         savePreferences();
         applyTopmost();
@@ -660,30 +917,74 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     }
 
     private void setTranslucent(boolean value) {
-        preferences = new PlayerPreferences.Snapshot(preferences.bounds(), preferences.pin(), preferences.notesWidth(),
-                preferences.notesOpen(), value, preferences.cleanMode(), preferences.pauseWhileNotes());
+        preferences = preferences.withTranslucent(value);
         savePreferences();
-        if (!value) shell.setAlpha(255);
-        else display.timerExec(250, opacityPoll);
+        if (!value) {
+            display.timerExec(-1, opacityPoll);
+            setTargetAlpha(255);
+        } else if (shell.isVisible() && !shell.getMinimized()) {
+            display.timerExec(180, opacityPoll);
+        }
     }
 
-    /** Full opacity while focused or under the pointer; about 82% otherwise. WebView2 hides mouse events, so poll. */
-    private void pollOpacity() {
+    private void setInactiveOpacity(int percent, boolean enableTranslucent) {
+        int clamped = PlayerPreferences.clampOpacityPercent(percent);
+        preferences = preferences.withInactiveOpacityPercent(clamped);
+        if (enableTranslucent) preferences = preferences.withTranslucent(true);
+        savePreferences();
+        if (preferences.translucent() && ready() && shell.isVisible() && !shell.getMinimized()) {
+            if (display.getActiveShell() != shell) {
+                display.timerExec(80, opacityPoll);
+            }
+        }
+    }
+
+    private void setShellAlphaImmediate(int alpha) {
         if (!ready()) return;
+        int clamped = Math.max(0, Math.min(255, alpha));
+        if (display != null && !display.isDisposed()) display.timerExec(-1, fadeStep);
+        targetAlpha = clamped;
+        if (currentAlpha == clamped) return;
+        currentAlpha = clamped;
+        shell.setAlpha(clamped);
+    }
+
+    private void setTargetAlpha(int alpha) {
+        if (!ready()) return;
+        targetAlpha = Math.max(0, Math.min(255, alpha));
+        if (currentAlpha == targetAlpha) {
+            if (display != null && !display.isDisposed()) display.timerExec(-1, fadeStep);
+            return;
+        }
+        display.timerExec(FADE_STEP_MS, fadeStep);
+    }
+
+    private void stepFade() {
+        if (!ready() || currentAlpha == targetAlpha) return;
+        int diff = targetAlpha - currentAlpha;
+        int step = Math.abs(diff) <= 14 ? diff : (int) Math.signum(diff) * Math.max(14, Math.abs(diff) / 3);
+        currentAlpha += step;
+        shell.setAlpha(currentAlpha);
+        if (currentAlpha != targetAlpha) display.timerExec(FADE_STEP_MS, fadeStep);
+    }
+
+    /** Full opacity while focused or under the pointer; user-configured opacity otherwise. WebView2 hides mouse events, so poll. */
+    private void pollOpacity() {
+        if (!ready() || !shell.isVisible() || shell.getMinimized()) return;
+        if (opacityPopover != null && !opacityPopover.isDisposed()) return;
         if (!preferences.translucent() || display.getActiveShell() == shell) {
-            shell.setAlpha(255);
+            setTargetAlpha(255);
             return;
         }
         boolean hovered = shell.getBounds().contains(display.getCursorLocation());
-        shell.setAlpha(hovered ? 255 : TRANSLUCENT_ALPHA);
-        display.timerExec(250, opacityPoll);
+        setTargetAlpha(hovered ? 255 : preferences.inactiveAlpha());
+        display.timerExec(180, opacityPoll);
     }
 
     // ---- clean mode ----
 
     private void setCleanMode(boolean value) {
-        preferences = new PlayerPreferences.Snapshot(preferences.bounds(), preferences.pin(), preferences.notesWidth(),
-                preferences.notesOpen(), preferences.translucent(), value, preferences.pauseWhileNotes());
+        preferences = preferences.withCleanMode(value);
         syncToolbarToggles();
         savePreferences();
         if (!ready()) return;
@@ -693,8 +994,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     }
 
     private void setPauseWhileNotes(boolean value) {
-        preferences = new PlayerPreferences.Snapshot(preferences.bounds(), preferences.pin(), preferences.notesWidth(),
-                preferences.notesOpen(), preferences.translucent(), preferences.cleanMode(), value);
+        preferences = preferences.withPauseWhileNotes(value);
         savePreferences();
     }
 
@@ -760,15 +1060,13 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         notesToggle.setSelection(open);
         PlayerGeometry.Rect updatedBounds = shell.getMinimized() || shell.getMaximized()
                 ? preferences.bounds() : rect(shell.getBounds());
-        preferences = new PlayerPreferences.Snapshot(updatedBounds, preferences.pin(), preferences.notesWidth(),
-                open, preferences.translucent(), preferences.cleanMode(), preferences.pauseWhileNotes());
+        preferences = preferences.withNotesOpen(updatedBounds, open);
         savePreferences();
         display.timerExec(120, resizeNudge);
     }
 
     private void preferencesNotesWidth(int width) {
-        preferences = new PlayerPreferences.Snapshot(preferences.bounds(), preferences.pin(), Math.min(900, width),
-                preferences.notesOpen(), preferences.translucent(), preferences.cleanMode(), preferences.pauseWhileNotes());
+        preferences = preferences.withNotesWidth(width);
     }
 
     private void saveBounds() {
@@ -787,6 +1085,9 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     }
 
     private void applyTheme(Theme theme) {
+        List<Color> previousColors = themeColors.isEmpty() ? List.of() : List.copyOf(themeColors);
+        themeColors.clear();
+        appliedTheme = theme;
         Color background = color(theme.background());
         Color foreground = color(theme.foreground());
         Color muted = color(theme.muted());
@@ -794,6 +1095,13 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         Color hoverBg = color(blend(theme.background(), theme.foreground(), 0.12));
         Color activeBg = color(blend(theme.background(), theme.link(), 0.24));
         Color activeBorder = color(blend(theme.background(), theme.link(), 0.62));
+        themeBg = background;
+        themeFg = foreground;
+        themeMuted = muted;
+        themeDivider = divider;
+        themeHoverBg = hoverBg;
+        themeActiveBg = activeBg;
+        themeActiveBorder = activeBorder;
         for (Control control : new Control[]{shell, toolbar, title, commands}) {
             control.setBackground(background);
             control.setForeground(foreground);
@@ -806,12 +1114,17 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         sash.setBackground(divider);
         notes.applyTheme(background, foreground, color(theme.editorBackground()), color(theme.editorForeground()),
                 color(theme.link()), muted, divider);
+        for (Color old : previousColors) if (!old.isDisposed()) old.dispose();
     }
 
     private Color color(int rgb) {
         Color created = new Color(display, rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF);
         themeColors.add(created);
         return created;
+    }
+
+    private static String escapeMnemonic(String text) {
+        return text == null ? "" : text.replace("&", "&&");
     }
 
     private static boolean isDark(int rgb) {
@@ -850,7 +1163,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
      * light halftone checkerboard on checked buttons under dark themes.
      */
     private static final class ToolbarChip extends Canvas {
-        private static final int PAD_X = 8;
+        private static final int PAD_X = 9;
         private static final int PAD_Y = 4;
 
         private String text;
@@ -859,6 +1172,9 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         private boolean selected;
         private boolean hovered;
         private boolean pressed;
+        private String measuredText;
+        private org.eclipse.swt.graphics.Font measuredFont;
+        private Point measuredExtent;
         private Color bg;
         private Color fg;
         private Color muted;
@@ -947,15 +1263,20 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
 
         @Override
         public Point computeSize(int wHint, int hHint, boolean changed) {
-            GC gc = new GC(this);
-            try {
-                Point extent = gc.textExtent(text);
-                int width = wHint == SWT.DEFAULT ? extent.x + PAD_X * 2 : wHint;
-                int height = hHint == SWT.DEFAULT ? extent.y + PAD_Y * 2 : hHint;
-                return new Point(width, height);
-            } finally {
-                gc.dispose();
+            org.eclipse.swt.graphics.Font font = getFont();
+            if (changed || measuredExtent == null || !text.equals(measuredText) || font != measuredFont) {
+                GC gc = new GC(this);
+                try {
+                    measuredExtent = gc.textExtent(text);
+                    measuredText = text;
+                    measuredFont = font;
+                } finally {
+                    gc.dispose();
+                }
             }
+            int width = wHint == SWT.DEFAULT ? measuredExtent.x + PAD_X * 2 : wHint;
+            int height = hHint == SWT.DEFAULT ? measuredExtent.y + PAD_Y * 2 : hHint;
+            return new Point(width, height);
         }
 
         private void activate() {

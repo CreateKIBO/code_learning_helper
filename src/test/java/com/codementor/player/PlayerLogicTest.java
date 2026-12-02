@@ -121,6 +121,18 @@ class PlayerLogicTest {
         assertEquals(new NotesUndoHistory.Change(0, 1, "ab", 2), history.undo());
     }
 
+    @Test
+    void undoHistoryBoundsBufferedCharactersWhileKeepingLatestEdit() {
+        NotesUndoHistory history = new NotesUndoHistory();
+        String chunk = "x".repeat(60_000);
+        for (int i = 0; i < 20; i++) {
+            history.record(0, "", chunk, i * 2_000L);
+        }
+        assertTrue(history.totalChars() <= NotesUndoHistory.MAX_TOTAL_CHARS,
+                "undo buffer should respect total char cap: " + history.totalChars());
+        assertNotNull(history.undo(), "latest edit remains undoable");
+    }
+
     // ---------------------------------------------------------------- window geometry
 
     private static final Chrome CHROME = new Chrome(16, 39, 32, 5);
@@ -175,6 +187,27 @@ class PlayerLogicTest {
         assertNull(PlayerPreferences.parseBounds("a,b,c,d"));
     }
 
+    @Test
+    void inactiveOpacityIsClampedAndConvertedToAlpha() {
+        assertEquals(PlayerPreferences.MIN_OPACITY_PERCENT, PlayerPreferences.clampOpacityPercent(0));
+        assertEquals(PlayerPreferences.MIN_OPACITY_PERCENT, PlayerPreferences.clampOpacityPercent(-10));
+        assertEquals(60, PlayerPreferences.clampOpacityPercent(60));
+        assertEquals(PlayerPreferences.MAX_OPACITY_PERCENT, PlayerPreferences.clampOpacityPercent(100));
+        assertEquals(PlayerPreferences.MAX_OPACITY_PERCENT, PlayerPreferences.clampOpacityPercent(200));
+        assertEquals(128, PlayerPreferences.opacityAlpha(50));
+        assertEquals(191, PlayerPreferences.opacityAlpha(75));
+
+        var snapshot = new PlayerPreferences.Snapshot(null, PlayerPreferences.PinMode.FOLLOW_IDE, 340,
+                false, false, true, false);
+        assertEquals(PlayerPreferences.DEFAULT_INACTIVE_OPACITY_PERCENT, snapshot.inactiveOpacityPercent());
+        var updated = snapshot.withTranslucent(true).withInactiveOpacityPercent(45);
+        assertTrue(updated.translucent());
+        assertEquals(45, updated.inactiveOpacityPercent());
+        assertEquals(PlayerPreferences.opacityAlpha(45), updated.inactiveAlpha());
+        // Other mutators must preserve the user's custom opacity.
+        assertEquals(45, updated.withPin(PlayerPreferences.PinMode.ALWAYS).withCleanMode(false).inactiveOpacityPercent());
+    }
+
     // ---------------------------------------------------------------- navigation and login
 
     @Test
@@ -226,8 +259,14 @@ class PlayerLogicTest {
         assertTrue(BilibiliPageScripts.notifyResize().contains("dispatchEvent(new Event('resize'))"));
         assertTrue(BilibiliPageScripts.CLEAN_CSS.contains(".bpx-player-sending-bar"), "hides danmaku input bar in clean mode");
         assertTrue(BilibiliPageScripts.CLEAN_CSS.contains("min-width: 0 !important"), "prevents horizontal player clipping");
+        assertTrue(BilibiliPageScripts.CLEAN_CSS.contains(".bpx-player-video-wrap"), "fills inner video wrap container");
+        assertTrue(BilibiliPageScripts.CLEAN_CSS.contains("object-fit: contain !important"), "keeps video centered without aspect distortion");
+        assertTrue(BilibiliPageScripts.CLEAN_CSS.contains("transform: none !important"), "clears normal-mode transforms/offsets");
         assertFalse(BilibiliPageScripts.CLEAN_CSS.contains(".bpx-player-video-perch"), "keeps native progress bar overlay intact");
         assertTrue(apply.contains(".bpx-player-ctrl-web"), "uses Bilibili native web-fullscreen when available");
+        assertTrue(apply.contains("loadedmetadata"), "re-settles layout after episode media metadata loads");
+        assertTrue(apply.contains("window.scrollTo(0, 0)"), "resets page scroll offset before locking overflow");
+        assertTrue(remove.contains("__codementorClean"), "stops active clean-mode settle timers on removal");
         assertTrue(remove.contains("data-codementor-webfull"), "exits web-fullscreen cleanly on remove");
         assertTrue(BilibiliPageScripts.togglePlay().contains(".bpx-player-ctrl-play"), "keeps native Bilibili play/pause UI in sync");
         assertFalse(BilibiliPageScripts.CLEAN_CSS.contains(".bpx-player-control"), "player controls stay visible");

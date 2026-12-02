@@ -408,4 +408,20 @@ class CourseLibraryCoreTest {
         assertThrows(Exception.class, late::get);
         assertNotNull(core.tombstones().get(VIDEO));
     }
+
+    @Test
+    void lessonContentCacheIsBoundedAndReloadsEvictedLessonsFromDisk() throws Exception {
+        CourseLibraryCore core = open();
+        int total = CourseLibraryCore.MAX_CACHED_CONTENTS + 10;
+        core.importCourse(parts(VIDEO, "大课程", total));
+        for (int i = 1; i <= total; i++) {
+            core.updateNotes(VIDEO, VIDEO + ":" + i, "note-" + i).get(5, TimeUnit.SECONDS)
+                    .durable().get(5, TimeUnit.SECONDS);
+        }
+        assertTrue(core.cachedContentCount() <= CourseLibraryCore.MAX_CACHED_CONTENTS,
+                "clean cache entries should stay bounded: " + core.cachedContentCount());
+        // An evicted early lesson reloads transparently from disk without losing data.
+        assertEquals("note-1", core.content(VIDEO, VIDEO + ":1").get(5, TimeUnit.SECONDS).notes());
+        assertTrue(core.cachedContentCount() <= CourseLibraryCore.MAX_CACHED_CONTENTS);
+    }
 }

@@ -95,6 +95,10 @@ public final class LearningEventStore {
 
     /** 返回按时间顺序排列的最近事件，数量和读取字节数均有上限。 */
     public synchronized List<LearningEvent> readAll() throws IOException {
+        return List.copyOf(readRecentDeque());
+    }
+
+    private Deque<LearningEvent> readRecentDeque() throws IOException {
         Deque<LearningEvent> recentEvents = new ArrayDeque<>();
         visitEvents(event -> {
             if (recentEvents.size() == maxEvents) {
@@ -102,7 +106,7 @@ public final class LearningEventStore {
             }
             recentEvents.addLast(event);
         });
-        return List.copyOf(recentEvents);
+        return recentEvents;
     }
 
     public synchronized void clear() throws IOException {
@@ -112,7 +116,7 @@ public final class LearningEventStore {
     }
 
     public synchronized void exportMarkdown(Path target) throws IOException {
-        Map<String, ReviewItem> items = aggregate(readAll());
+        Map<String, ReviewItem> items = aggregate(readRecentDeque());
         Map<String, List<ReviewItem>> byKnowledgePoint = new LinkedHashMap<>();
         for (ReviewItem item : items.values()) {
             byKnowledgePoint.computeIfAbsent(item.knowledgePoint(), ignored -> new ArrayList<>())
@@ -151,11 +155,11 @@ public final class LearningEventStore {
             return List.of();
         }
         return weakKnowledgePoints(
-                aggregate(readAll()), minimumOccurrences, limit);
+                aggregate(readRecentDeque()), minimumOccurrences, limit);
     }
 
     public synchronized LearningSummary summarize() throws IOException {
-        Map<String, ReviewItem> items = aggregate(readAll());
+        Map<String, ReviewItem> items = aggregate(readRecentDeque());
         int explanationViews = 0;
         int completedVerifications = 0;
         int resolvedVerifications = 0;
@@ -341,7 +345,7 @@ public final class LearningEventStore {
         }
     }
 
-    private static Map<String, ReviewItem> aggregate(List<LearningEvent> events) {
+    private static Map<String, ReviewItem> aggregate(Iterable<LearningEvent> events) {
         Map<String, ReviewItem> items = new LinkedHashMap<>();
         int unlinkedEvent = 0;
         for (LearningEvent event : events) {

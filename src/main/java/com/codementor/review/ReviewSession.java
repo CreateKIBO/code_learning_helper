@@ -32,6 +32,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class ReviewSession {
 
     private static final Logger LOG = Logger.getInstance(ReviewSession.class);
+    private static final VerificationResult IDLE_VERIFICATION =
+            new VerificationResult(VerificationStatus.IDLE, "", "");
 
     public static ReviewSession getInstance(Project project) {
         return project.getService(ReviewSession.class);
@@ -368,9 +370,7 @@ public final class ReviewSession {
     public List<GuideStep> getSteps() { return steps; }
     public String getErrorMessage() { return errorMessage; }
     public VerificationResult getVerificationResult(String suggestionId) {
-        return verificationResults.getOrDefault(
-                suggestionId,
-                new VerificationResult(VerificationStatus.IDLE, "", ""));
+        return verificationResults.getOrDefault(suggestionId, IDLE_VERIFICATION);
     }
     public FeedbackType getFeedback(String suggestionId) { return feedback.get(suggestionId); }
 

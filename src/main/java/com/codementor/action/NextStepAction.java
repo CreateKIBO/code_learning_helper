@@ -15,9 +15,9 @@ public final class NextStepAction extends AbstractMentorAction {
     @Override
     protected String requestLearningGoal(Project project) {
         return Messages.showInputDialog(project,
-                "你接下来想实现什么？（可留空，最多 1000 字）\n"
-                        + "例如：补完当前方法的参数校验。目标会脱敏后随上下文发送。",
-                "CodeMentor 下一步编码指导", Messages.getQuestionIcon(), "",
+                "接下来想实现什么？（可留空，最多 1000 字）\n"
+                        + "例如：补全当前方法的参数校验。",
+                "下一步怎么写", Messages.getQuestionIcon(), "",
                 new InputValidator() {
                     @Override
                     public boolean checkInput(String input) {

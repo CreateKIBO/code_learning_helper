@@ -24,7 +24,9 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Loopback-only HTTP Range streaming server for local course videos.
@@ -36,14 +38,18 @@ import java.util.concurrent.Executors;
 @Service(Service.Level.APP)
 public final class LocalMediaServer implements Disposable {
     private static final Logger LOG = Logger.getInstance(LocalMediaServer.class);
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final int MAX_REGISTERED = 8;
     private static final int STREAM_BUFFER_BYTES = 64 * 1024;
 
     private record Entry(Path videoFile, @Nullable Path subtitleFile, String bridgeName, long generation,
                          String videoId, int part, int startSeconds) {}
 
+    private record CachedSubtitle(Path file, long lastModifiedMillis, byte[] vtt) {}
+
     private final Object lock = new Object();
     private final String sessionToken = randomToken(24);
+    private volatile CachedSubtitle cachedSubtitle;
     private final Map<String, Entry> entries = new LinkedHashMap<>(16, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Entry> eldest) {
@@ -109,11 +115,13 @@ public final class LocalMediaServer implements Disposable {
         if (server != null) return;
         HttpServer created = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
         created.createContext("/" + sessionToken + "/", this::handle);
-        ExecutorService pool = Executors.newFixedThreadPool(4, runnable -> {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 30L, TimeUnit.SECONDS,
+                new LinkedBlockingQueue<>(), runnable -> {
             Thread thread = new Thread(runnable, "CodeMentor LocalMedia");
             thread.setDaemon(true);
             return thread;
         });
+        pool.allowCoreThreadTimeOut(true);
         created.setExecutor(pool);
         created.start();
         server = created;
@@ -185,7 +193,15 @@ public final class LocalMediaServer implements Disposable {
             sendEmpty(exchange, 404);
             return;
         }
-        byte[] vtt = LocalSubtitleParser.toWebVtt(subtitleFile).getBytes(StandardCharsets.UTF_8);
+        long modified = Files.getLastModifiedTime(subtitleFile).toMillis();
+        CachedSubtitle cached = cachedSubtitle;
+        byte[] vtt;
+        if (cached != null && cached.file().equals(subtitleFile) && cached.lastModifiedMillis() == modified) {
+            vtt = cached.vtt();
+        } else {
+            vtt = LocalSubtitleParser.toWebVtt(subtitleFile).getBytes(StandardCharsets.UTF_8);
+            cachedSubtitle = new CachedSubtitle(subtitleFile, modified, vtt);
+        }
         Headers headers = exchange.getResponseHeaders();
         headers.set("Content-Type", "text/vtt; charset=utf-8");
         headers.set("Cache-Control", "no-store");
@@ -303,8 +319,15 @@ public final class LocalMediaServer implements Disposable {
                     #speed-box { position: fixed; top: 10px; right: 12px; z-index: 20; opacity: 0;
                       transition: opacity 0.18s ease; }
                     #stage:hover #speed-box, #speed-box:focus-within { opacity: 1; }
-                    #speed { background: rgba(24, 24, 24, 0.82); color: #eee; border: 1px solid rgba(255,255,255,0.22);
-                      border-radius: 6px; padding: 3px 8px; font-size: 12px; cursor: pointer; outline: none; }
+                    #speed { background: rgba(20, 22, 24, 0.84); color: #f1f5f9; border: 1px solid rgba(255,255,255,0.22);
+                      border-radius: 999px; padding: 4px 10px; font-size: 12px; cursor: pointer; outline: none;
+                      backdrop-filter: blur(6px); }
+                    #speed:hover { background: rgba(34, 38, 42, 0.94); border-color: rgba(255,255,255,0.36); }
+                    #hud { position: fixed; top: 14px; left: 50%%; transform: translateX(-50%%); z-index: 25;
+                      background: rgba(18, 20, 22, 0.82); color: #f8fafc; border: 1px solid rgba(255,255,255,0.16);
+                      border-radius: 999px; padding: 4px 12px; font-size: 12px; pointer-events: none;
+                      opacity: 0; transition: opacity 0.16s ease; }
+                    #hud.show { opacity: 1; }
                     #err { display: none; position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,0.88);
                       color: #e5e5e5; align-items: center; justify-content: center; text-align: center; padding: 24px; }
                     #err p { max-width: 420px; line-height: 1.6; font-size: 14px; }
@@ -313,6 +336,7 @@ public final class LocalMediaServer implements Disposable {
                 <body>
                   <div id="stage">
                     <video id="cm-video" controls autoplay playsinline preload="metadata" src="%s">%s</video>
+                    <div id="hud"></div>
                     <div id="speed-box">
                       <select id="speed" title="播放倍速">
                         <option value="0.75">0.75x</option>
@@ -328,9 +352,16 @@ public final class LocalMediaServer implements Disposable {
                     (function () {
                       var v = document.getElementById('cm-video');
                       var speed = document.getElementById('speed');
+                      var hud = document.getElementById('hud');
                       var err = document.getElementById('err');
                       var g = %d, fn = '%s', videoId = '%s', part = %d, startSec = %d;
-                      var seekedInitial = false;
+                      var seekedInitial = false, hudTimer = null, idleTicks = 0, lastSec = -1, lastPaused = null;
+                      function flash(msg) {
+                        hud.textContent = msg;
+                        hud.classList.add('show');
+                        clearTimeout(hudTimer);
+                        hudTimer = setTimeout(function () { hud.classList.remove('show'); }, 900);
+                      }
                       try {
                         var savedRate = localStorage.getItem('codementor_local_rate');
                         if (savedRate && ['0.75','1','1.25','1.5','2'].indexOf(savedRate) >= 0) {
@@ -341,6 +372,7 @@ public final class LocalMediaServer implements Disposable {
                       speed.addEventListener('change', function () {
                         v.playbackRate = Number(speed.value) || 1;
                         try { localStorage.setItem('codementor_local_rate', speed.value); } catch (e) {}
+                        flash('倍速 ' + speed.value + 'x');
                       });
                       v.addEventListener('loadedmetadata', function () {
                         if (!seekedInitial && startSec > 0 && isFinite(v.duration) && v.duration > 1) {
@@ -352,23 +384,26 @@ public final class LocalMediaServer implements Disposable {
                       v.addEventListener('error', function () {
                         err.style.display = 'flex';
                       });
-                      function report() {
+                      function report(force) {
                         try {
                           if (typeof window[fn] !== 'function') return;
                           var t = Number(v.currentTime), d = Number(v.duration);
                           if (!(t >= 0) || !isFinite(t)) return;
-                          window[fn](g, v.paused ? 'paused' : 'playing', t, isFinite(d) ? d : -1, videoId, part);
+                          var sec = Math.floor(t), paused = !!v.paused;
+                          if (!force && paused && lastPaused === true && sec === lastSec && ++idleTicks < 3) return;
+                          idleTicks = 0; lastSec = sec; lastPaused = paused;
+                          window[fn](g, paused ? 'paused' : 'playing', t, isFinite(d) ? d : -1, videoId, part);
                         } catch (e) {}
                       }
-                      v.addEventListener('play', report);
-                      v.addEventListener('pause', function () { if (v.readyState >= 2) report(); });
-                      v.addEventListener('seeked', report);
-                      setInterval(report, 1000);
+                      v.addEventListener('play', function () { report(true); });
+                      v.addEventListener('pause', function () { if (v.readyState >= 2) report(true); });
+                      v.addEventListener('seeked', function () { report(true); });
+                      setInterval(function () { report(false); }, 1000);
                       document.addEventListener('keydown', function (e) {
                         if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT')) return;
-                        if (e.code === 'Space') { e.preventDefault(); if (v.paused) v.play(); else v.pause(); }
-                        else if (e.code === 'ArrowLeft') { e.preventDefault(); v.currentTime = Math.max(0, v.currentTime - 5); }
-                        else if (e.code === 'ArrowRight') { e.preventDefault(); v.currentTime = Math.min(isFinite(v.duration) ? v.duration : v.currentTime + 5, v.currentTime + 5); }
+                        if (e.code === 'Space') { e.preventDefault(); if (v.paused) { v.play(); flash('播放'); } else { v.pause(); flash('暂停'); } }
+                        else if (e.code === 'ArrowLeft') { e.preventDefault(); v.currentTime = Math.max(0, v.currentTime - 5); flash('后退 5 秒'); }
+                        else if (e.code === 'ArrowRight') { e.preventDefault(); v.currentTime = Math.min(isFinite(v.duration) ? v.duration : v.currentTime + 5, v.currentTime + 5); flash('前进 5 秒'); }
                       });
                     })();
                   </script>
@@ -384,9 +419,8 @@ public final class LocalMediaServer implements Disposable {
 
     private static String randomToken(int length) {
         String alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
-        SecureRandom random = new SecureRandom();
         StringBuilder sb = new StringBuilder(length);
-        for (int i = 0; i < length; i++) sb.append(alphabet.charAt(random.nextInt(alphabet.length())));
+        for (int i = 0; i < length; i++) sb.append(alphabet.charAt(RANDOM.nextInt(alphabet.length())));
         return sb.toString();
     }
 
@@ -402,6 +436,7 @@ public final class LocalMediaServer implements Disposable {
             executor = null;
             port = 0;
             entries.clear();
+            cachedSubtitle = null;
         }
         if (toStop != null) toStop.stop(0);
         if (pool != null) pool.shutdownNow();

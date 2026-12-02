@@ -63,7 +63,7 @@ public final class ProjectKnowledgeFormatter {
         Bounded out = new Bounded(MAX_KNOWLEDGE_CHARS);
         out.line("【项目画像】本机扫描 " + profile.scannedFiles()
                 + " 个 Java 文件得到的声明级摘要（只有类名、注解、字段类型和方法签名，不含方法体）");
-        appendConventions(out, ProjectConventions.analyze(profile));
+        appendConventions(out, profile.conventions());
 
         List<ClassFacts> related = relatedClasses(profile, focus, current);
         if (!related.isEmpty()) {
@@ -95,7 +95,7 @@ public final class ProjectKnowledgeFormatter {
                 + (profile.truncated() ? "；项目较大，超出上限的部分未读取" : "") + "。");
         out.line("保存内容只有类名、注解、父类型、字段类型与名称、方法签名；不保存方法体、注释和字符串。");
         out.line("");
-        appendConventions(out, ProjectConventions.analyze(profile));
+        appendConventions(out, profile.conventions());
         out.line("");
         out.line("【各层的类】");
         for (JavaWebRole role : JavaWebRole.values()) {
@@ -286,11 +286,7 @@ public final class ProjectKnowledgeFormatter {
     }
 
     private static ClassFacts currentClass(ProjectProfile profile, String filePath) {
-        if (filePath.isEmpty()) return null;
-        for (ClassFacts facts : profile.classes()) {
-            if (facts.relativePath().equals(filePath)) return facts;
-        }
-        return null;
+        return profile.findByRelativePath(filePath);
     }
 
     /** 按整行追加；放不下的行整行丢弃并只标记一次截断，避免把签名截成半句。 */

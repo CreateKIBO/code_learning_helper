@@ -39,6 +39,8 @@ public final class LearningHistoryService implements Disposable {
     private int cachedRemindersMinOccurrences = -1;
     private int cachedRemindersLimit = -1;
     private long cachedRemindersAtNanos;
+    private LearningSummary cachedSummary;
+    private long cachedSummaryAtNanos;
 
     public LearningHistoryService() {
         this(
@@ -138,8 +140,15 @@ public final class LearningHistoryService implements Disposable {
 
     public CompletableFuture<LearningSummary> loadSummary() {
         return CompletableFuture.supplyAsync(() -> {
+            if (cachedSummary != null
+                    && System.nanoTime() - cachedSummaryAtNanos < REMINDER_CACHE_TTL_NANOS) {
+                return cachedSummary;
+            }
             try {
-                return store.summarize();
+                LearningSummary summary = store.summarize();
+                cachedSummary = summary;
+                cachedSummaryAtNanos = System.nanoTime();
+                return summary;
             } catch (IOException e) {
                 throw new IllegalStateException("读取学习统计失败：" + e.getMessage(), e);
             }
@@ -151,8 +160,9 @@ public final class LearningHistoryService implements Disposable {
         return CompletableFuture.runAsync(() -> {
             try {
                 store.clear();
-                // 历史已清空，缓存的提醒必须立即失效，不能等 TTL 自然过期。
+                // 历史已清空，缓存的提醒与摘要必须立即失效，不能等 TTL 自然过期。
                 cachedReminders = null;
+                cachedSummary = null;
             } catch (IOException e) {
                 throw new IllegalStateException("清除学习记录失败：" + e.getMessage(), e);
             }
@@ -181,6 +191,7 @@ public final class LearningHistoryService implements Disposable {
     private void append(LearningEvent event) {
         executor.execute(() -> {
             cachedReminders = null;
+            cachedSummary = null;
             try {
                 store.append(event);
             } catch (IOException e) {

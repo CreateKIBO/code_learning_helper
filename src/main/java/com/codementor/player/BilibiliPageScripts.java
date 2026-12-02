@@ -35,14 +35,21 @@ public final class BilibiliPageScripts {
             "html." + ROOT_CLASS + " .ad-report, html." + ROOT_CLASS + " .activity-m-v1,",
             "html." + ROOT_CLASS + " .pop-live-small-mode, html." + ROOT_CLASS + " .vcd { display: none !important; }",
             "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] { position: fixed !important; inset: 0 !important;",
+            "  top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important;",
             "  width: 100vw !important; height: 100vh !important; min-width: 0 !important; min-height: 0 !important;",
             "  max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important;",
-            "  z-index: 9999 !important; background: #000 !important; }",
+            "  transform: none !important; z-index: 9999 !important; background: #000 !important; }",
             "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-container,",
             "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-primary-area,",
-            "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-video-area { width: 100% !important;",
+            "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-video-area,",
+            "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-video-wrap { width: 100% !important;",
             "  height: 100% !important; min-width: 0 !important; min-height: 0 !important;",
-            "  max-width: none !important; max-height: none !important; }");
+            "  max-width: none !important; max-height: none !important; margin: 0 !important; padding: 0 !important;",
+            "  left: 0 !important; top: 0 !important; transform: none !important; }",
+            "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-video-wrap video,",
+            "html." + ROOT_CLASS + " [" + PLAYER_MARK + "] .bpx-player-video-wrap bwp-video { width: 100% !important;",
+            "  height: 100% !important; max-width: none !important; max-height: none !important;",
+            "  margin: 0 !important; padding: 0 !important; object-fit: contain !important; }");
 
     private BilibiliPageScripts() {}
 
@@ -101,7 +108,8 @@ public final class BilibiliPageScripts {
 
     /**
      * Applies clean mode only after positively identifying a visible player container that holds media.
-     * Otherwise nothing changes and the page stays fully usable. Retries while the SPA renders.
+     * Otherwise nothing changes and the page stays fully usable. Retries while the SPA renders and
+     * re-verifies native web-fullscreen and layout sizing after episode switches or metadata load.
      */
     public static String applyClean(String bridgeName, long generation) {
         String bridge = bridge(bridgeName);
@@ -112,7 +120,15 @@ public final class BilibiliPageScripts {
         }
         return """
                 (function () {
-                  var tries = 0;
+                  var old = window.__codementorClean;
+                  if (old && typeof old.stop === 'function') old.stop();
+                  var stopped = false, tries = 0, webTries = 0, lastWebClick = 0;
+                  var timers = [];
+                  function later(fn, ms) {
+                    if (stopped) return;
+                    var id = setTimeout(function () { if (!stopped) fn(); }, ms);
+                    timers.push(id);
+                  }
                   function find() {
                     var list = [%s];
                     for (var i = 0; i < list.length; i++) {
@@ -124,53 +140,96 @@ public final class BilibiliPageScripts {
                     return null;
                   }
                   function nudgeResize() {
-                    try { window.dispatchEvent(new Event('resize')); } catch (e) {}
+                    try {
+                      if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+                      window.dispatchEvent(new Event('resize'));
+                    } catch (e) {}
                   }
+                  function markPlayer(el) {
+                    var marked = document.querySelectorAll('[%s]');
+                    for (var i = 0; i < marked.length; i++) {
+                      if (marked[i] !== el) marked[i].removeAttribute('%s');
+                    }
+                    el.setAttribute('%s', '');
+                  }
+                  function ensureWebFull(el) {
+                    var bpx = el.matches && el.matches('.bpx-player-container') ? el : el.querySelector('.bpx-player-container');
+                    if (!bpx) return true;
+                    if (bpx.getAttribute('data-screen') === 'web') {
+                      bpx.setAttribute('data-codementor-webfull', '1');
+                      return true;
+                    }
+                    var now = Date.now();
+                    if (now - lastWebClick >= 400) {
+                      var webBtn = bpx.querySelector('.bpx-player-ctrl-web');
+                      if (webBtn) {
+                        lastWebClick = now;
+                        bpx.setAttribute('data-codementor-webfull', '1');
+                        webBtn.click();
+                      }
+                    }
+                    return bpx.getAttribute('data-screen') === 'web';
+                  }
+                  function settle() {
+                    if (stopped || !document.getElementById('%s')) return;
+                    var el = document.querySelector('[%s]');
+                    if (!el || !el.isConnected || !el.querySelector('video, bwp-video')) {
+                      el = find();
+                      if (el) markPlayer(el);
+                    }
+                    if (!el) return;
+                    document.documentElement.classList.add('%s');
+                    var webOk = ensureWebFull(el);
+                    nudgeResize();
+                    if (!webOk && ++webTries < 16) later(settle, 300);
+                  }
+                  function onMediaReady(e) {
+                    var tag = e.target && e.target.tagName;
+                    if (tag === 'VIDEO' || tag === 'BWP-VIDEO') {
+                      settle();
+                      later(nudgeResize, 200);
+                    }
+                  }
+                  var controller = {
+                    stop: function () {
+                      stopped = true;
+                      for (var i = 0; i < timers.length; i++) clearTimeout(timers[i]);
+                      timers.length = 0;
+                      document.removeEventListener('loadedmetadata', onMediaReady, true);
+                    }
+                  };
+                  window.__codementorClean = controller;
+                  document.addEventListener('loadedmetadata', onMediaReady, true);
                   function attempt() {
                     try {
-                      var existing = document.getElementById('%s');
-                      if (existing) {
-                        if (!document.querySelector('[%s]')) {
-                          var fresh = find();
-                          if (fresh) {
-                            fresh.setAttribute('%s', '');
-                            document.documentElement.classList.add('%s');
-                            nudgeResize();
-                          }
-                        }
-                        %s
-                        return;
-                      }
+                      if (stopped) return;
                       var el = find();
                       if (!el) {
-                        if (++tries < 60) { setTimeout(attempt, 150); return; }
+                        if (++tries < 60) { later(attempt, 150); return; }
+                        controller.stop();
                         %s
                         return;
                       }
-                      el.setAttribute('%s', '');
-                      var style = document.createElement('style');
-                      style.id = '%s';
-                      style.textContent = %s;
-                      (document.head || document.documentElement).appendChild(style);
-                      document.documentElement.classList.add('%s');
-                      var bpx = el.matches && el.matches('.bpx-player-container') ? el : el.querySelector('.bpx-player-container');
-                      if (bpx && bpx.getAttribute('data-screen') !== 'web') {
-                        var webBtn = bpx.querySelector('.bpx-player-ctrl-web');
-                        if (webBtn) {
-                          bpx.setAttribute('data-codementor-webfull', '1');
-                          webBtn.click();
-                        }
+                      markPlayer(el);
+                      if (!document.getElementById('%s')) {
+                        var style = document.createElement('style');
+                        style.id = '%s';
+                        style.textContent = %s;
+                        (document.head || document.documentElement).appendChild(style);
                       }
-                      nudgeResize();
-                      setTimeout(nudgeResize, 250);
+                      document.documentElement.classList.add('%s');
+                      webTries = 0;
+                      settle();
+                      later(settle, 250);
+                      later(settle, 750);
+                      later(nudgeResize, 1500);
                       %s
-                    } catch (e) { %s }
+                    } catch (e) { controller.stop(); %s }
                   }
                   attempt();
                 })();
-                """.formatted(selectors, STYLE_ID, PLAYER_MARK, PLAYER_MARK, ROOT_CLASS,
-                report(bridge, generation, "clean-on"),
-                report(bridge, generation, "clean-unavailable"), PLAYER_MARK, STYLE_ID, jsString(CLEAN_CSS),
+                """.formatted(selectors, PLAYER_MARK, PLAYER_MARK, PLAYER_MARK, STYLE_ID, PLAYER_MARK, ROOT_CLASS,
+                report(bridge, generation, "clean-unavailable"), STYLE_ID, STYLE_ID, jsString(CLEAN_CSS),
                 ROOT_CLASS, report(bridge, generation, "clean-on"), report(bridge, generation, "clean-unavailable"));
     }
 
@@ -180,6 +239,9 @@ public final class BilibiliPageScripts {
         return """
                 (function () {
                   try {
+                    var old = window.__codementorClean;
+                    if (old && typeof old.stop === 'function') old.stop();
+                    window.__codementorClean = null;
                     var webMarked = document.querySelectorAll('[data-codementor-webfull]');
                     for (var j = 0; j < webMarked.length; j++) {
                       if (webMarked[j].getAttribute('data-screen') === 'web') {
@@ -202,7 +264,7 @@ public final class BilibiliPageScripts {
 
     /** Nudges Bilibili's player layout engine after the floating shell or notes drawer resizes. */
     public static String notifyResize() {
-        return "(function () { try { window.dispatchEvent(new Event('resize')); } catch (e) {} })();";
+        return "(function () { try { if (window.scrollX || window.scrollY) window.scrollTo(0, 0); window.dispatchEvent(new Event('resize')); } catch (e) {} })();";
     }
 
     public static String togglePlay() {

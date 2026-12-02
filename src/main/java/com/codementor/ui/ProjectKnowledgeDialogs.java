@@ -21,14 +21,12 @@ public final class ProjectKnowledgeDialogs {
     private static final String TITLE = "CodeMentor 项目画像";
 
     private static final String CONSENT_MESSAGE =
-            "为了像老师一样结合你的项目来讲，CodeMentor 想读取当前项目的全部 Java 源码，"
-                    + "并在本机记住项目的分层结构、类与方法签名和常见写法（项目画像）。\n\n"
-                    + "• 读取只在本机进行，不会上传源码文件；\n"
-                    + "• 只记住类名、注解、字段类型和方法签名，不保存方法体、注释和字符串；\n"
-                    + "• 讲解时只把一段有长度上限的画像摘要随请求发送，可在“查看发送预览”里逐字核对；\n"
-                    + "• 命中排除规则的文件（.env、密钥等）和项目目录外的文件不会读取；\n"
-                    + "• 可随时在“更多… → 项目画像…”里重新扫描、查看或撤销并删除。\n\n"
-                    + "不允许也能正常使用，导师只会看到当前方法及所在文件的有限上下文。";
+            "是否允许 CodeMentor 在本机扫描当前项目的 Java 代码结构？\n\n"
+                    + "• 只记录类名、注解、字段类型和方法签名，不保存方法体、注释和字符串；\n"
+                    + "• 扫描只在本地完成，命中排除规则的文件（如 .env、密钥）和项目外文件不会读取；\n"
+                    + "• 分析时仅附带一段精简后的结构摘要，可在「发送预览」里逐字核对；\n"
+                    + "• 随时可在「更多… → 项目画像…」中查看、重扫或删除。\n\n"
+                    + "不允许也能正常使用，分析时只会参考当前文件和方法。";
 
     private ProjectKnowledgeDialogs() {}
 
@@ -63,9 +61,9 @@ public final class ProjectKnowledgeDialogs {
         int choice = Messages.showDialog(
                 project,
                 service.statusText() + "。\n\n"
-                        + "画像只保存在本机 IDE 系统目录，不写入项目，也不会被提交到版本库。",
+                        + "项目画像仅保存在本机 IDE 目录，不会写入项目文件，也不会提交到版本库。",
                 TITLE,
-                new String[] {"查看画像内容", "重新扫描项目", "撤销并删除画像", "关闭"},
+                new String[] {"查看画像", "重新扫描", "撤销并删除", "关闭"},
                 3,
                 Messages.getInformationIcon());
         if (choice == 0) {
@@ -77,8 +75,7 @@ public final class ProjectKnowledgeDialogs {
             service.deny();
             Messages.showInfoMessage(
                     project,
-                    "已撤销读取授权并删除本机保存的项目画像。之后导师只看当前文件；"
-                            + "需要时可在“更多… → 项目画像…”里重新开启。",
+                    "已撤销授权并删除本机项目画像。之后分析只参考当前文件，需要时可在「更多… → 项目画像…」里重新开启。",
                     TITLE);
         }
     }
@@ -87,8 +84,8 @@ public final class ProjectKnowledgeDialogs {
         return Messages.showDialog(
                 project,
                 CONSENT_MESSAGE,
-                "允许 CodeMentor 读取整个项目吗？",
-                new String[] {"允许并开始读取", "不允许"},
+                "允许扫描整个项目的代码结构吗？",
+                new String[] {"允许并扫描", "暂不允许"},
                 0,
                 Messages.getQuestionIcon());
     }
@@ -109,7 +106,7 @@ public final class ProjectKnowledgeDialogs {
         private OverviewDialog(Project project, String text) {
             super(project, true);
             this.text = text;
-            setTitle("导师记住的项目画像");
+            setTitle("当前项目画像");
             setOKButtonText("关闭");
             init();
         }

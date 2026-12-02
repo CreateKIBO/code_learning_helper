@@ -375,6 +375,7 @@ public final class ProjectKnowledgeService implements Disposable {
             runningScan = null;
             if (runningResult != null) runningResult.complete(ProjectProfile.empty());
             runningResult = null;
+            profile = ProjectProfile.empty();
         }
         listeners.clear();
         ioExecutor.shutdown();

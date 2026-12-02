@@ -42,6 +42,7 @@ import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.openapi.wm.ToolWindowManager;
+import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
@@ -51,12 +52,14 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBUI;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JPopupMenu;
+import javax.swing.JProgressBar;
 import javax.swing.JTabbedPane;
 import javax.swing.KeyStroke;
 import javax.swing.Timer;
@@ -74,11 +77,11 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.function.Consumer;
@@ -94,19 +97,29 @@ import java.util.regex.Pattern;
  */
 final class CourseToolWindowPanel extends JPanel implements Disposable {
     private static final Pattern TIMECODE = Pattern.compile("(?m)^课程依据  \\[(\\d{2,5}):([0-5]\\d)]([^\\r\\n]*)");
+    private static final com.google.gson.Gson PRETTY_GSON =
+            new com.google.gson.GsonBuilder().setPrettyPrinting().create();
+    private static final int MAX_QUESTION_DRAFTS = 30;
 
     private final Project project;
     private final CourseLibraryCore library;
     private final ProjectCourseState exercises;
     private final CoursePlayerService player;
-    private final Map<String, String> questionDrafts = new HashMap<>();
+    private final Map<String, String> questionDrafts = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > MAX_QUESTION_DRAFTS;
+        }
+    };
     private final BilibiliCourseSource source = new BilibiliCourseSource();
     private final ComboBox<CourseView> courses = new ComboBox<>();
     private final ComboBox<LessonChoice> lessons = new ComboBox<>();
     private final JBLabel progress = new JBLabel();
+    private final JProgressBar progressBar = new JProgressBar(0, 100);
     private final JBLabel status = new JBLabel();
     private final JBLabel playerStatus = new JBLabel();
-    private final JPanel resumeBanner = new JPanel(new BorderLayout(4, 0));
+    private final JPanel playerRow = new JPanel(new BorderLayout(6, 0));
+    private final JPanel resumeBanner = new JPanel(new BorderLayout(6, 0));
     private final JBLabel resumeText = new JBLabel();
     private final JBTextArea conversation = readOnlyText();
     private final JBTextArea assessment = readOnlyText();
@@ -119,15 +132,14 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JBTextArea question = new JBTextArea(3, 20);
     private final JBCheckBox attachCode = new JBCheckBox("附带当前 Java 选区或方法", true);
     private final JTabbedPane details = new JTabbedPane();
-    private final JButton add = button("添加 / 刷新课程", this::importCourse);
-    private final JButton manage = button("课程管理", this::manageCourses);
+    private final JButton add = button("添加", this::importCourse);
+    private final JButton manage = button("管理", this::manageCourses);
     private final JButton resume = button("继续学习", this::continueLearning);
     private final JButton play = button("播放本集", this::playSelected);
-    private final JButton remember = button("记时间点", this::rememberPosition);
     private final JButton watch = button("标记已看", this::toggleWatched);
     private final JButton next = button("下一集", this::nextLesson);
-    private final JButton earlier = button("标记前面已看", this::markEarlier);
     private final JButton subtitle = button("读取字幕", this::loadSubtitles);
+    private final JButton lessonMore = button("更多 ▾", this::showLessonMoreMenu);
     private final JButton bind = button("绑定当前方法", this::bindMethod);
     private final JButton openPractice = button("回到练习", this::openPractice);
     private final JButton check = button("检查练习", this::assess);
@@ -135,8 +147,9 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JButton selfTest = button("回答自测", this::answerSelfTest);
     private final JButton ask = button("问导师", this::ask);
     private final JButton cancel = button("取消", this::cancelCurrent);
-    private final JButton showPlayer = button("显示/隐藏播放器", () -> CoursePlayerService.getInstance().toggleVisible());
-    private final JButton closePlayer = button("关闭播放器", () -> CoursePlayerService.getInstance().close());
+    private final JButton showPlayer = button("显隐", () -> CoursePlayerService.getInstance().toggleVisible());
+    private final JButton closePlayer = button("关闭", () -> CoursePlayerService.getInstance().close());
+    private final JComponent[] lessonControls = {resume, play, watch, subtitle, lessonMore, bind, ask, question, attachCode};
     private final CourseLibraryCore.Listener libraryListener = new CourseLibraryCore.Listener() {
         @Override public void catalogChanged() { onCatalogChanged(); }
 
@@ -148,6 +161,13 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private CourseView course;
     private LessonView lesson;
     private LessonContent.Snapshot content;
+    private List<String> renderedCourseKeys = List.of();
+    private String renderedLessonsCourseId = "";
+    private List<String> renderedLessonLabels = List.of();
+    private String renderedConversation;
+    private String renderedSubtitles;
+    private String renderedAssessment;
+    private Map<String, Long> lastPrunedTombstones = Map.of();
     private boolean updating;
     private boolean applyingNotes;
     private boolean notesDirty;
@@ -157,18 +177,25 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private CancellableRequest pending;
 
     CourseToolWindowPanel(Project project) {
-        super(new BorderLayout(0, 8));
+        super(new BorderLayout(0, JBUI.scale(6)));
         this.project = project;
         library = SharedCourseLibrary.getInstance();
         exercises = ProjectCourseState.getInstance(project);
         player = CoursePlayerService.getInstance();
-        setBorder(JBUI.Borders.empty(8));
+        setBorder(JBUI.Borders.empty(8, 10));
         courses.setRenderer(plainRenderer());
         lessons.setRenderer(plainRenderer());
         courses.setPrototypeDisplayValue(new CourseView("", "我的课程", "", List.of()));
         lessons.setPrototypeDisplayValue(new LessonChoice(null, "第 000 集"));
         courses.getAccessibleContext().setAccessibleName("我的课程");
         lessons.getAccessibleContext().setAccessibleName("课节目录");
+        add.setToolTipText("添加 / 刷新 B 站或本地视频课程");
+        manage.setToolTipText("课程管理：手动导入目录、重命名或移除课程");
+        resume.setToolTipText("打开浮动播放器并从当前课程续学位置继续");
+        play.setToolTipText("在浮动播放器中播放当前选中的课节");
+        lessonMore.setToolTipText("记时间点、标记前面已看等课节操作");
+        showPlayer.setToolTipText("显示或隐藏浮动课程播放器");
+        closePlayer.setToolTipText("保存进度并关闭浮动课程播放器");
         courses.addActionListener(event -> {
             if (!updating && courses.getSelectedItem() instanceof CourseView item) selectCourse(item.id());
         });
@@ -180,42 +207,105 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
         JPanel top = new JPanel();
         top.setLayout(new BoxLayout(top, BoxLayout.Y_AXIS));
-        top.add(courses);
-        top.add(buttonGrid(add, manage));
+
+        // 第 1 行：课程选择 + 添加 / 管理
+        JPanel courseRow = new JPanel(new BorderLayout(JBUI.scale(4), 0));
+        courseRow.setBorder(JBUI.Borders.emptyBottom(4));
+        courseRow.add(courses, BorderLayout.CENTER);
+        JPanel courseBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
+        courseBtns.setOpaque(false);
+        courseBtns.add(add);
+        courseBtns.add(manage);
+        courseRow.add(courseBtns, BorderLayout.EAST);
+        top.add(courseRow);
+
+        MentorUi.accentSurface(resumeBanner);
+        resumeText.setFont(JBUI.Fonts.smallFont());
         resumeBanner.add(resumeText, BorderLayout.CENTER);
         resumeBanner.add(button("选择续学位置", this::chooseResume), BorderLayout.EAST);
         resumeBanner.setVisible(false);
         top.add(resumeBanner);
+
+        // 第 2 行：课节选择 + 下一集
         top.add(inRow(lessons, next));
-        top.add(progress);
-        top.add(buttonGrid(resume, play, remember, watch, earlier, subtitle));
-        top.add(buttonGrid(bind, openPractice, check));
-        JPanel playerRow = new JPanel(new BorderLayout(4, 2));
-        playerRow.add(playerStatus, BorderLayout.NORTH);
-        playerRow.add(row(showPlayer, closePlayer), BorderLayout.CENTER);
+
+        // 第 3 行：进度文字 + 轻量进度条
+        JPanel progressBlock = new JPanel(new BorderLayout(0, JBUI.scale(3)));
+        progressBlock.setBorder(JBUI.Borders.empty(2, 2, 6, 2));
+        progress.setForeground(JBColor.GRAY);
+        progress.setFont(JBUI.Fonts.smallFont());
+        progressBar.setBorderPainted(false);
+        progressBar.setPreferredSize(new Dimension(0, JBUI.scale(4)));
+        progressBar.setForeground(MentorUi.ACCENT);
+        progressBlock.add(progress, BorderLayout.NORTH);
+        progressBlock.add(progressBar, BorderLayout.SOUTH);
+        top.add(progressBlock);
+
+        // 第 4 行：紧凑单区学习操作栏（自适应换行，窄侧栏不裁切）
+        JPanel actionBar = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(3)));
+        actionBar.setBorder(JBUI.Borders.emptyBottom(4));
+        actionBar.add(resume);
+        actionBar.add(play);
+        actionBar.add(watch);
+        actionBar.add(subtitle);
+        actionBar.add(lessonMore);
+        top.add(actionBar);
+
+        // 播放器实时状态条：仅在播放器打开或有提示消息时显示，平时把垂直空间留给内容区
+        MentorUi.accentSurface(playerRow);
+        playerStatus.setFont(JBUI.Fonts.smallFont());
+        playerRow.add(playerStatus, BorderLayout.CENTER);
+        JPanel playerBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
+        playerBtns.setOpaque(false);
+        playerBtns.add(showPlayer);
+        playerBtns.add(closePlayer);
+        playerRow.add(playerBtns, BorderLayout.EAST);
+        playerRow.setVisible(false);
         top.add(playerRow);
         add(top, BorderLayout.NORTH);
 
         details.addTab("问答", new JBScrollPane(conversation));
         details.addTab("笔记", notesPanel());
         details.addTab("字幕", new JBScrollPane(subtitlesView));
-        JPanel result = new JPanel(new BorderLayout());
+        JPanel result = new JPanel(new BorderLayout(0, JBUI.scale(4)));
+        JPanel practiceTop = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(3)));
+        practiceTop.setBorder(BorderFactory.createCompoundBorder(
+                JBUI.Borders.customLineBottom(JBColor.border()),
+                JBUI.Borders.empty(4, 2)));
+        practiceTop.add(bind);
+        practiceTop.add(openPractice);
+        practiceTop.add(check);
+        result.add(practiceTop, BorderLayout.NORTH);
         result.add(new JBScrollPane(assessment), BorderLayout.CENTER);
-        result.add(row(seek, selfTest), BorderLayout.SOUTH);
+        JPanel practiceBottom = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(3)));
+        practiceBottom.add(seek);
+        practiceBottom.add(selfTest);
+        result.add(practiceBottom, BorderLayout.SOUTH);
         details.addTab("练习报告", result);
         add(details, BorderLayout.CENTER);
 
         question.setLineWrap(true);
         question.setWrapStyleWord(true);
+        question.setBorder(JBUI.Borders.empty(6, 8));
+        question.getEmptyText().setText("输入问题，Ctrl+Enter 发送…");
         question.getAccessibleContext().setAccessibleName("向跟课导师提问");
         question.registerKeyboardAction(event -> ask(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.CTRL_DOWN_MASK), JComponent.WHEN_FOCUSED);
-        JPanel composer = new JPanel(new BorderLayout(0, 4));
+        JPanel composer = new JPanel(new BorderLayout(0, JBUI.scale(4)));
+        composer.setBorder(JBUI.Borders.emptyTop(2));
         composer.add(new JBScrollPane(question), BorderLayout.NORTH);
-        JPanel questionActions = new JPanel(new BorderLayout());
-        questionActions.add(attachCode, BorderLayout.NORTH);
-        questionActions.add(buttonGrid(ask, cancel), BorderLayout.SOUTH);
+        JPanel questionActions = new JPanel(new BorderLayout(JBUI.scale(4), 0));
+        attachCode.setFont(JBUI.Fonts.smallFont());
+        questionActions.add(attachCode, BorderLayout.CENTER);
+        JPanel sendRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
+        sendRow.setOpaque(false);
+        cancel.setVisible(false);
+        sendRow.add(cancel);
+        sendRow.add(ask);
+        questionActions.add(sendRow, BorderLayout.EAST);
         composer.add(questionActions, BorderLayout.CENTER);
+        status.setForeground(JBColor.GRAY);
+        status.setFont(JBUI.Fonts.smallFont());
         composer.add(status, BorderLayout.SOUTH);
         add(composer, BorderLayout.SOUTH);
 
@@ -233,11 +323,32 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
     }
 
+    private void showLessonMoreMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        var posItem = menu.add("记时间点…");
+        posItem.setEnabled(lesson != null && operation == null);
+        posItem.addActionListener(event -> rememberPosition());
+        var earlierItem = menu.add("标记前面已看");
+        earlierItem.setEnabled(lesson != null && operation == null && lessons.getSelectedIndex() > 0);
+        earlierItem.addActionListener(event -> markEarlier());
+        menu.addSeparator();
+        var bindItem = menu.add("绑定当前 Java 方法为练习");
+        bindItem.setEnabled(lesson != null && operation == null);
+        bindItem.addActionListener(event -> bindMethod());
+        ExerciseView exercise = lesson == null ? null : exercises.exercise(courseId, lessonId);
+        var checkItem = menu.add("检查本集练习");
+        checkItem.setEnabled(lesson != null && operation == null && exercise != null && exercise.bound());
+        checkItem.addActionListener(event -> assess());
+        menu.show(lessonMore, 0, lessonMore.getHeight());
+    }
+
     // ------------------------------------------------------------------ selection and rendering
 
     private JPanel notesPanel() {
         notesEditor.setLineWrap(true);
         notesEditor.setWrapStyleWord(true);
+        notesEditor.setBorder(JBUI.Borders.empty(7));
+        notesEditor.getEmptyText().setText("在这里记笔记、贴代码片段（自动保存，Ctrl+S 立即保存）");
         notesEditor.getAccessibleContext().setAccessibleName("本集笔记");
         notesEditor.getDocument().addUndoableEditListener(event -> {
             if (!applyingNotes) notesUndo.addEdit(event.getEdit());
@@ -249,6 +360,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
             @Override public void changedUpdate(DocumentEvent e) {}
         });
+        notesEditor.registerKeyboardAction(event -> flushNotes(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_S, KeyEvent.CTRL_DOWN_MASK), JComponent.WHEN_FOCUSED);
         notesEditor.registerKeyboardAction(event -> {
             try {
                 if (notesUndo.canUndo()) notesUndo.undo();
@@ -264,9 +377,12 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             }
         }, KeyStroke.getKeyStroke(KeyEvent.VK_Y, KeyEvent.CTRL_DOWN_MASK), JComponent.WHEN_FOCUSED);
         notesAutosave.setRepeats(false);
+        notesStatus.setForeground(JBColor.GRAY);
+        notesStatus.setFont(JBUI.Fonts.smallFont());
         JPanel panel = new JPanel(new BorderLayout(0, 4));
         panel.add(new JBScrollPane(notesEditor), BorderLayout.CENTER);
         JPanel footer = new JPanel(new BorderLayout(4, 0));
+        footer.setBorder(JBUI.Borders.empty(0, 2));
         footer.add(notesStatus, BorderLayout.CENTER);
         footer.add(versionsButton, BorderLayout.EAST);
         versionsButton.setVisible(false);
@@ -275,17 +391,38 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     }
 
     private void rebuildCourses(String activeId) {
-        updating = true;
-        courses.removeAllItems();
-        CourseView selected = null;
-        for (CourseView item : library.courses()) {
-            courses.addItem(item);
-            if (item.id().equals(activeId)) selected = item;
-        }
-        if (selected == null && courses.getItemCount() > 0) selected = courses.getItemAt(0);
-        courses.setSelectedItem(selected);
-        updating = false;
+        CourseView selected = syncCourseCombo(activeId);
         selectCourse(selected == null ? "" : selected.id());
+    }
+
+    private @Nullable CourseView syncCourseCombo(String preferredId) {
+        List<CourseView> all = library.courses();
+        List<String> keys = new ArrayList<>(all.size());
+        CourseView selected = null;
+        for (CourseView item : all) {
+            keys.add(item.id() + "\u0000" + item.title());
+            if (item.id().equals(preferredId)) selected = item;
+        }
+        if (selected == null && !all.isEmpty()) selected = all.get(0);
+        updating = true;
+        try {
+            if (!keys.equals(renderedCourseKeys)) {
+                courses.removeAllItems();
+                for (CourseView item : all) courses.addItem(item);
+                renderedCourseKeys = keys;
+            }
+            if (selected != null) {
+                int targetIndex = all.indexOf(selected);
+                if (targetIndex >= 0 && courses.getSelectedIndex() != targetIndex) {
+                    courses.setSelectedIndex(targetIndex);
+                }
+            } else if (courses.getSelectedItem() != null) {
+                courses.setSelectedItem(null);
+            }
+        } finally {
+            updating = false;
+        }
+        return selected;
     }
 
     private void selectCourse(String id) {
@@ -309,7 +446,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             question.setText(draft == null ? "" : draft);
             content = null;
             details.setSelectedIndex(0);
-            setStatus(id.isEmpty() ? "添加一门 B 站课程开始学习。" : "");
+            setStatus(id.isEmpty() ? "点上方「添加」导入 B 站或本地视频课程。" : "");
             loadContent();
         }
         lesson = course == null ? null : course.lesson(lessonId);
@@ -340,66 +477,99 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     }
 
     private void refresh() {
-        updating = true;
-        lessons.removeAllItems();
-        int index = -1;
-        if (course != null) {
-            for (int i = 0; i < course.lessons().size(); i++) {
-                LessonView item = course.lessons().get(i);
-                lessons.addItem(new LessonChoice(item, "第 " + (i + 1) + " 集  " + item.title() + (item.watched() ? "（已看）" : "")));
-                if (item.id().equals(lessonId)) index = i;
-            }
-        }
-        if (index >= 0) lessons.setSelectedIndex(index);
-        updating = false;
+        syncLessonCombo();
         updateResumeBanner();
 
         if (lesson == null) {
-            progress.setText("我的课程");
-            conversation.setText("粘贴 B 站合集、视频或分 P 链接，也可手动导入课节目录。");
-            assessment.setText("");
-            subtitlesView.setText("");
+            progress.setText("尚未添加课程");
+            progressBar.setVisible(false);
+            setTextIfChanged(conversation, "点上方「添加」粘贴 B 站链接，或直接导入本地视频文件夹。", false,
+                    renderedConversation, v -> renderedConversation = v);
+            setTextIfChanged(assessment, "", false, renderedAssessment, v -> renderedAssessment = v);
+            setTextIfChanged(subtitlesView, "", false, renderedSubtitles, v -> renderedSubtitles = v);
             question.setToolTipText("添加课节后即可提问");
         } else {
             exercises.invalidateIfMaterialChanged(courseId, lessonId, lesson.materialHash());
             ExerciseView exercise = exercises.exercise(courseId, lessonId);
-            long watched = course.lessons().stream().filter(LessonView::watched).count();
-            progress.setText("已看 " + watched + "/" + course.lessons().size() + " 集   ·   "
+            int totalLessons = course.lessons().size();
+            int watched = 0;
+            for (LessonView item : course.lessons()) if (item.watched()) watched++;
+            progress.setText("已看 " + watched + "/" + totalLessons + " 集  ·  "
                     + "本项目已检查 " + exercises.assessedCount(courseId) + " 集"
-                    + (lesson.seconds() > 0 ? "   ·   " + formatPosition(lesson.seconds()) : ""));
+                    + (lesson.seconds() > 0 ? "  ·  上次看到 " + formatPosition(lesson.seconds()) : ""));
+            progressBar.setVisible(totalLessons > 0);
+            progressBar.setValue(totalLessons == 0 ? 0 : (int) Math.round(watched * 100.0 / totalLessons));
             watch.setText(lesson.watched() ? "取消已看" : "标记已看");
             subtitle.setText(lesson.isLocal() ? "导入字幕" : "读取字幕");
             subtitle.setToolTipText(lesson.isLocal()
                     ? "选择本地 .srt 或 .vtt 字幕文件导入本集" : "尝试读取本集 B 站公开字幕");
             openPractice.setToolTipText(exercise.practicePath() + " " + exercise.practiceName());
             if (content == null) {
-                conversation.setText("正在读取本集材料…");
-                subtitlesView.setText("");
+                setTextIfChanged(conversation, "正在加载本集笔记与字幕…", false,
+                        renderedConversation, v -> renderedConversation = v);
+                setTextIfChanged(subtitlesView, "", false, renderedSubtitles, v -> renderedSubtitles = v);
             } else {
                 StringBuilder transcript = new StringBuilder();
                 for (LessonContent.ExchangeView turn : content.conversation()) {
                     transcript.append("我  ").append(turn.question()).append("\n\n")
                             .append("导师  ").append(turn.answer()).append("\n\n");
                 }
-                conversation.setText(transcript.isEmpty() ? "可以问这一集的概念，也可以选中代码问具体一行。" : transcript.toString());
-                conversation.setCaretPosition(conversation.getDocument().getLength());
-                subtitlesView.setText(content.subtitles().isBlank() ? "还没有导入字幕。点击「读取字幕」尝试获取。" : content.subtitles());
-                subtitlesView.setCaretPosition(0);
+                String convText = transcript.isEmpty() ? "有不懂的地方可以直接问，也可以在编辑器里选中代码一起发。" : transcript.toString();
+                setTextIfChanged(conversation, convText, !transcript.isEmpty(),
+                        renderedConversation, v -> renderedConversation = v);
+                String subText = content.subtitles().isBlank()
+                        ? "本集还没有字幕，点上方「" + (lesson.isLocal() ? "导入字幕" : "读取字幕") + "」获取。"
+                        : content.subtitles();
+                setTextIfChanged(subtitlesView, subText, false, renderedSubtitles, v -> renderedSubtitles = v);
             }
             int versions = content == null ? 0 : content.alternates().size();
             versionsButton.setVisible(versions > 0);
             versionsButton.setText("其他版本 (" + versions + ")");
             String report = exercise.practiceName().isBlank()
-                    ? "把光标放在 Java 方法里，点击「绑定当前方法」。练习绑定只属于当前项目。"
+                    ? "把光标放在你的练习方法里，点上方「绑定当前方法」即可关联本集（仅对当前项目生效）。"
                     : "本集练习（本项目）  " + exercise.practiceName() + "\n" + exercise.practicePath();
             if (!exercise.assessment().isBlank()) report += "\n\n" + exercise.assessment();
             if (!exercise.selfTest().isBlank()) report += "\n\n独立自测  " + exercise.selfTest();
             if (!exercise.selfTestResult().isBlank()) report += "\n\n" + exercise.selfTestResult();
-            assessment.setText(report);
-            assessment.setCaretPosition(0);
+            setTextIfChanged(assessment, report, false, renderedAssessment, v -> renderedAssessment = v);
             question.setToolTipText("输入问题，按 Ctrl+Enter 发送");
         }
         updateActions();
+    }
+
+    private void syncLessonCombo() {
+        List<LessonView> list = course == null ? List.of() : course.lessons();
+        List<String> labels = new ArrayList<>(list.size());
+        int index = -1;
+        for (int i = 0; i < list.size(); i++) {
+            LessonView item = list.get(i);
+            labels.add("第 " + (i + 1) + " 集  " + item.title() + (item.watched() ? "（已看）" : ""));
+            if (item.id().equals(lessonId)) index = i;
+        }
+        updating = true;
+        try {
+            if (!Objects.equals(renderedLessonsCourseId, courseId) || !labels.equals(renderedLessonLabels)) {
+                lessons.removeAllItems();
+                for (int i = 0; i < list.size(); i++) {
+                    lessons.addItem(new LessonChoice(list.get(i), labels.get(i)));
+                }
+                renderedLessonsCourseId = courseId;
+                renderedLessonLabels = labels;
+            }
+            if (index >= 0 && lessons.getSelectedIndex() != index) {
+                lessons.setSelectedIndex(index);
+            }
+        } finally {
+            updating = false;
+        }
+    }
+
+    private static void setTextIfChanged(JBTextArea target, String nextText, boolean scrollToEnd,
+                                         @Nullable String previous, Consumer<String> remember) {
+        if (Objects.equals(previous, nextText)) return;
+        target.setText(nextText);
+        target.setCaretPosition(scrollToEnd ? target.getDocument().getLength() : 0);
+        remember.accept(nextText);
     }
 
     private void updateActions() {
@@ -412,22 +582,26 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         lessons.setEnabled(available);
         add.setEnabled(idle && loaded);
         manage.setEnabled(idle && loaded);
-        for (var control : new JComponent[]{resume, play, remember, watch, subtitle, bind, ask, question, attachCode}) {
+        for (var control : lessonControls) {
             control.setEnabled(available);
         }
         notesEditor.setEditable(lesson != null && content != null);
         next.setEnabled(available && lessons.getSelectedIndex() + 1 < lessons.getItemCount());
-        earlier.setEnabled(available && lessons.getSelectedIndex() > 0);
         openPractice.setEnabled(bound);
         check.setEnabled(bound);
         selfTest.setEnabled(available && !exercise.selfTest().isBlank());
         seek.setEnabled(available && TIMECODE.matcher(exercise.assessment()).find());
         cancel.setEnabled(!idle);
+        cancel.setVisible(!idle);
     }
 
     private void onCatalogChanged() {
         if (disposed) return;
-        exercises.prune(library.tombstones());
+        Map<String, Long> tombstones = library.tombstones();
+        if (!tombstones.equals(lastPrunedTombstones)) {
+            exercises.prune(tombstones);
+            lastPrunedTombstones = tombstones;
+        }
         if (!courseId.isEmpty() && library.course(courseId) == null) {
             setStatus("这门课程已从本机课程库移除。");
             lessonId = "";
@@ -435,16 +609,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
         String keep = courseId.isEmpty() ? exercises.activeCourseId() : courseId;
         String keepLesson = lessonId;
-        updating = true;
-        courses.removeAllItems();
-        CourseView selected = null;
-        for (CourseView item : library.courses()) {
-            courses.addItem(item);
-            if (item.id().equals(keep)) selected = item;
-        }
-        if (selected == null && courses.getItemCount() > 0) selected = courses.getItemAt(0);
-        courses.setSelectedItem(selected);
-        updating = false;
+        CourseView selected = syncCourseCombo(keep);
         course = selected;
         if (selected == null) {
             courseId = "";
@@ -467,24 +632,31 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private void playerChanged(CoursePlayerService.State state) {
         if (disposed) return;
+        boolean showBar = state.open() || !state.message().isBlank();
         String text;
         if (state.open()) {
             String mode = state.mode() == com.codementor.player.PlaybackTracker.Mode.EVIDENCE ? "回看依据" : "正在学习";
             text = mode + "：" + state.lessonTitle() + "（" + state.host() + "）";
         } else {
-            text = "播放器未打开";
+            text = "";
         }
-        if (!state.message().isBlank()) text += " · " + state.message();
+        if (!state.message().isBlank()) text = text.isEmpty() ? state.message() : text + " · " + state.message();
         playerStatus.setText(text);
         playerStatus.setToolTipText(text);
+        showPlayer.setVisible(state.open());
+        closePlayer.setVisible(state.open());
         showPlayer.setEnabled(state.open());
         closePlayer.setEnabled(state.open());
+        if (playerRow.isVisible() != showBar) {
+            playerRow.setVisible(showBar);
+            revalidate();
+        }
     }
 
     private void updateResumeBanner() {
         ResumeChoiceView choice = pendingChoice();
         resumeBanner.setVisible(choice != null);
-        if (choice != null) resumeText.setText("这门课在旧项目中有 " + choice.options().size() + " 个不同的续学位置。");
+        if (choice != null) resumeText.setText("旧版本里这门课有 " + choice.options().size() + " 处不同进度，选一个作为当前进度。");
     }
 
     private @Nullable ResumeChoiceView pendingChoice() {
@@ -680,7 +852,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                     + formatPosition(option.seconds()) + (option.origin().isBlank() ? "" : "（" + option.origin() + "）");
         }
         JPanel body = new JPanel(new GridLayout(0, 1, 4, 4));
-        body.add(new JBLabel("旧版本按项目分别保存了续学位置，无法判断哪个更新。请选择一次，以后所有项目都从这里继续。"));
+        body.add(new JBLabel("旧版本按项目分别保存了进度，请选一个作为当前进度，之后所有项目都会从这里继续。"));
         javax.swing.ButtonGroup group = new javax.swing.ButtonGroup();
         javax.swing.JRadioButton[] buttons = new javax.swing.JRadioButton[labels.length];
         for (int i = 0; i < labels.length; i++) {
@@ -1051,6 +1223,9 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         CourseView view = library.course(id);
         LessonView target = view == null ? null : view.lesson(lessonKey);
         LessonContent.Snapshot material = library.cachedContent(id, lessonKey);
+        if (material == null && content != null && content.courseId().equals(id) && content.lessonId().equals(lessonKey)) {
+            material = content;
+        }
         if (target == null || material == null) {
             setStatus("本集材料尚未读取完成，请稍后重试。");
             return;
@@ -1066,7 +1241,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         CodeMentorProjectConsent consent = CodeMentorProjectConsent.getInstance(project);
         CodeMentorSettings settings = CodeMentorSettings.getInstance();
         if (!settings.isReviewEnabled()) {
-            setStatus("请在 CodeMentor 设置中启用评审与导师功能。");
+            setStatus("请先在 CodeMentor 设置中启用代码导师功能。");
             return;
         }
         boolean first = !consent.hasConsentFor(config);
@@ -1084,7 +1259,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             setStatus("代码已修改，请用当前版本重试。");
             return;
         }
-        String operationId = begin("正在等待导师回答…");
+        String operationId = begin("思考中…");
         pending = CodeMentorService.getInstance().getCourseModelClient().tutorCourse(
                 config, request, operationId,
                 () -> !disposed && (capture == null || !capture.changed()) && guard.evaluate(config, context).allowed(),
@@ -1124,7 +1299,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             }
         }
         if (current) refresh();
-        setStatus(current ? "已保存到本集学习记录。" : "回答已保存到它所属的那一集。");
+        setStatus(current ? "回答已保存。" : "回答已保存到对应课节。");
     }
 
     private void withEditorCapture(boolean methodOnly, Consumer<Capture> success) {
@@ -1208,6 +1383,23 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         disposed = true;
         library.removeListener(libraryListener);
         cancelCurrent();
+        questionDrafts.clear();
+        notesUndo.discardAllEdits();
+        content = null;
+        renderedCourseKeys = List.of();
+        renderedLessonLabels = List.of();
+        renderedConversation = null;
+        renderedSubtitles = null;
+        renderedAssessment = null;
+        applyingNotes = true;
+        try {
+            notesEditor.setText("");
+            conversation.setText("");
+            subtitlesView.setText("");
+            assessment.setText("");
+        } finally {
+            applyingNotes = false;
+        }
     }
 
     private void later(Runnable action) {
@@ -1229,8 +1421,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private boolean preview(ModelRequestConfig config, String data, boolean first) {
         JBTextArea text = readOnlyText();
         // Display the same masked data passed to the model.
-        text.setText(new com.google.gson.GsonBuilder().setPrettyPrinting().create()
-                .toJson(com.google.gson.JsonParser.parseString(data)));
+        text.setText(PRETTY_GSON.toJson(com.google.gson.JsonParser.parseString(data)));
         JPanel body = new JPanel(new BorderLayout(0, 6));
         body.add(new JBLabel("模型地址  " + config.endpoint()), BorderLayout.NORTH);
         body.add(new JBScrollPane(text), BorderLayout.CENTER);
@@ -1277,19 +1468,6 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             clips.putIfAbsent(seconds, new EvidenceClip(seconds, matcher.group(3).strip()));
         }
         return List.copyOf(clips.values());
-    }
-
-    private static JPanel row(JComponent... controls) {
-        JPanel panel = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
-        for (var control : controls) panel.add(control);
-        return panel;
-    }
-
-    private static JPanel buttonGrid(JComponent... controls) {
-        JPanel panel = new JPanel(new GridLayout(0, 2, 4, 2));
-        panel.setBorder(JBUI.Borders.emptyBottom(2));
-        for (var control : controls) panel.add(control);
-        return panel;
     }
 
     private static DefaultListCellRenderer plainRenderer() {

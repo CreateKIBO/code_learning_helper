@@ -38,6 +38,7 @@ import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.LongSupplier;
 
@@ -65,6 +66,8 @@ public final class CourseLibraryCore {
     public record Accepted(Snapshot snapshot, CompletableFuture<Snapshot> durable) {}
 
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
+    /** Keeps hot lessons in memory while bounding subtitle/note heap usage across large courses. */
+    static final int MAX_CACHED_CONTENTS = 24;
 
     private final Object lock = new Object();
     private final CourseStore store;
@@ -74,12 +77,14 @@ public final class CourseLibraryCore {
     private final Consumer<Throwable> errors;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final CompletableFuture<Void> loaded = new CompletableFuture<>();
-    private final Map<String, LessonContent> contents = new HashMap<>();
+    private final Map<String, LessonContent> contents = new LinkedHashMap<>(32, 0.75f, true);
     private final Map<String, CompletableFuture<Snapshot>> loading = new HashMap<>();
+    private final AtomicBoolean catalogNotifyScheduled = new AtomicBoolean();
 
     // Guarded by lock.
     private Catalog catalog = new Catalog();
     private long sequence;
+    private long latestCatalogSequence;
     private long removals;
 
     public CourseLibraryCore(Path root, Executor io, Executor notifier, LongSupplier clock, Consumer<Throwable> errors) {
@@ -137,7 +142,11 @@ public final class CourseLibraryCore {
     public void removeListener(Listener listener) { listeners.remove(listener); }
 
     private void fireCatalog() {
-        notifier.execute(() -> listeners.forEach(Listener::catalogChanged));
+        if (!catalogNotifyScheduled.compareAndSet(false, true)) return;
+        notifier.execute(() -> {
+            catalogNotifyScheduled.set(false);
+            listeners.forEach(Listener::catalogChanged);
+        });
     }
 
     private void fireContent(Snapshot snapshot) {
@@ -422,21 +431,43 @@ public final class CourseLibraryCore {
         if (!isLoaded()) throw new IllegalStateException("课程库仍在加载。");
     }
 
-    /** Must hold the lock: snapshots the catalogue and enqueues its write in acceptance order. */
-    private CompletableFuture<Void> writeCatalog() {
+    /** Must hold the lock: marks the latest catalogue revision and schedules one coalesced disk write. */
+    private void writeCatalog() {
         long seq = ++sequence;
-        String json = GSON.toJson(catalog);
-        CompletableFuture<Void> done = new CompletableFuture<>();
-        io.execute(() -> {
-            try {
-                store.write(store.catalog(), json, seq);
-                done.complete(null);
-            } catch (Throwable error) {
-                errors.accept(error);
-                done.completeExceptionally(error);
+        latestCatalogSequence = seq;
+        io.execute(() -> flushCatalogIfLatest(seq));
+    }
+
+    private void flushCatalogIfLatest(long seq) {
+        String json;
+        long writeSeq;
+        synchronized (lock) {
+            if (seq < latestCatalogSequence) return;
+            json = GSON.toJson(catalog);
+            writeSeq = latestCatalogSequence;
+        }
+        try {
+            store.write(store.catalog(), json, writeSeq);
+        } catch (Throwable error) {
+            errors.accept(error);
+        }
+    }
+
+    /** Must hold the lock: evicts least-recently-used clean entries once above {@link #MAX_CACHED_CONTENTS}. */
+    private void evictCleanContentsLocked() {
+        if (contents.size() <= MAX_CACHED_CONTENTS) return;
+        var it = contents.entrySet().iterator();
+        while (contents.size() > MAX_CACHED_CONTENTS && it.hasNext()) {
+            if (it.next().getValue().unsaved.isEmpty()) {
+                it.remove();
             }
-        });
-        return done;
+        }
+    }
+
+    int cachedContentCount() {
+        synchronized (lock) {
+            return contents.size();
+        }
     }
 
     // ------------------------------------------------------------------ lesson content
@@ -473,7 +504,10 @@ public final class CourseLibraryCore {
                         if (current == null) {
                             current = read;
                             // A course removed while this read waited must not be resurrected by the cache.
-                            if (removals == removalMark && find(courseId) != null) contents.put(key, read);
+                            if (removals == removalMark && find(courseId) != null) {
+                                contents.put(key, read);
+                                evictCleanContentsLocked();
+                            }
                         }
                         snapshot = current.snapshot(courseId, lessonId);
                     }
@@ -636,7 +670,10 @@ public final class CourseLibraryCore {
             try {
                 for (var file : files.entrySet()) store.write(file.getKey(), file.getValue(), seq);
                 synchronized (lock) {
-                    if (content.revision == revision) content.unsaved.clear();
+                    if (content.revision == revision) {
+                        content.unsaved.clear();
+                        evictCleanContentsLocked();
+                    }
                 }
                 done.complete(null);
             } catch (Throwable error) {
@@ -750,6 +787,7 @@ public final class CourseLibraryCore {
                 catalog.migrations.add(entry);
                 json = GSON.toJson(catalog);
                 catalogSeq = ++sequence;
+                latestCatalogSequence = catalogSeq;
             }
             try {
                 store.write(store.catalog(), json, catalogSeq);
@@ -769,6 +807,7 @@ public final class CourseLibraryCore {
                         if (content != null) fireContent(content.snapshot(courseId, lesson.id()));
                     }
                 }
+                evictCleanContentsLocked();
             }
             return new MigrationResult(MigrationStatus.MIGRATED, migrated, skipped, renamed, null);
         } catch (Throwable error) {

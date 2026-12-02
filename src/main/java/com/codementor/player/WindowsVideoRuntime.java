@@ -47,24 +47,45 @@ public final class WindowsVideoRuntime implements Disposable {
     }
 
     synchronized void post(Consumer<Display> action, Consumer<Throwable> failed) {
+        if (ready.isDone() && submitted.isDone()) {
+            dispatchReady(action, failed);
+            return;
+        }
         submitted = submitted.whenComplete((display, error) -> {
             if (error != null) {
                 failed.accept(error);
                 return;
             }
-            try {
-                if (stopped) throw new IllegalStateException("WebView2 event loop has stopped");
-                display.asyncExec(() -> {
-                    try {
-                        action.accept(display);
-                    } catch (RuntimeException | SWTError | LinkageError failure) {
-                        failed.accept(failure);
-                    }
-                });
-            } catch (RuntimeException failure) {
-                failed.accept(failure);
-            }
+            enqueue(display, action, failed);
         });
+    }
+
+    private void dispatchReady(Consumer<Display> action, Consumer<Throwable> failed) {
+        if (ready.isCompletedExceptionally()) {
+            ready.whenComplete((ignored, error) -> failed.accept(error));
+            return;
+        }
+        Display display = ready.getNow(null);
+        if (display == null) {
+            failed.accept(new IllegalStateException("WebView2 event loop unavailable"));
+            return;
+        }
+        enqueue(display, action, failed);
+    }
+
+    private void enqueue(Display display, Consumer<Display> action, Consumer<Throwable> failed) {
+        try {
+            if (stopped || display.isDisposed()) throw new IllegalStateException("WebView2 event loop has stopped");
+            display.asyncExec(() -> {
+                try {
+                    action.accept(display);
+                } catch (RuntimeException | SWTError | LinkageError failure) {
+                    failed.accept(failure);
+                }
+            });
+        } catch (RuntimeException failure) {
+            failed.accept(failure);
+        }
     }
 
     @Override

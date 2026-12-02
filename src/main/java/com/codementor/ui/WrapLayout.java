@@ -10,6 +10,8 @@ import javax.swing.JComponent;
 /** FlowLayout whose preferred height includes wrapped rows inside a narrow tool window. */
 final class WrapLayout extends FlowLayout {
     private int previousWidth = -1;
+    private int previousPreferredHeight = -1;
+
     WrapLayout(int align, int horizontalGap, int verticalGap) {
         super(align, horizontalGap, verticalGap);
     }
@@ -17,10 +19,15 @@ final class WrapLayout extends FlowLayout {
     @Override
     public void layoutContainer(Container target) {
         super.layoutContainer(target);
-        if (target.getWidth() != previousWidth) {
-            previousWidth = target.getWidth();
-            // Invalidate enclosing BoxLayout caches after a resize changes the row count.
-            if (target instanceof JComponent component) component.revalidate();
+        int width = target.getWidth();
+        if (width != previousWidth) {
+            previousWidth = width;
+            int nextHeight = preferredLayoutSize(target).height;
+            // Only cascade revalidation when wrapping actually changes the row height.
+            if (nextHeight != previousPreferredHeight) {
+                previousPreferredHeight = nextHeight;
+                if (target instanceof JComponent component) component.revalidate();
+            }
         }
     }
 

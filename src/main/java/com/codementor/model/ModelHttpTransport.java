@@ -115,8 +115,12 @@ final class ModelHttpTransport {
         long declaredLength = responseInfo.headers()
                 .firstValueAsLong("Content-Length")
                 .orElse(-1L);
+        int initialCapacity = declaredLength > 0 && declaredLength <= MAX_RESPONSE_BYTES
+                ? (int) Math.max(1024, Math.min(64 * 1024, declaredLength))
+                : 4096;
         return new BoundedBodySubscriber(
                 MAX_RESPONSE_BYTES,
+                initialCapacity,
                 responseTooLarge,
                 declaredLength > MAX_RESPONSE_BYTES);
     }
@@ -225,16 +229,18 @@ final class ModelHttpTransport {
             implements HttpResponse.BodySubscriber<byte[]> {
         private final int maxBytes;
         private final AtomicBoolean responseTooLarge;
-        private final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        private final ByteArrayOutputStream output;
         private final CompletableFuture<byte[]> body = new CompletableFuture<>();
         private volatile Flow.Subscription subscription;
 
         private BoundedBodySubscriber(
                 int maxBytes,
+                int initialCapacity,
                 AtomicBoolean responseTooLarge,
                 boolean rejectImmediately) {
             this.maxBytes = maxBytes;
             this.responseTooLarge = responseTooLarge;
+            this.output = rejectImmediately ? new ByteArrayOutputStream(0) : new ByteArrayOutputStream(initialCapacity);
             if (rejectImmediately) {
                 responseTooLarge.set(true);
                 body.complete(new byte[0]);
@@ -272,9 +278,14 @@ final class ModelHttpTransport {
                         body.complete(new byte[0]);
                         return;
                     }
-                    byte[] chunk = new byte[chunkSize];
-                    buffer.get(chunk);
-                    output.writeBytes(chunk);
+                    if (buffer.hasArray()) {
+                        output.write(buffer.array(), buffer.arrayOffset() + buffer.position(), chunkSize);
+                        buffer.position(buffer.limit());
+                    } else {
+                        byte[] chunk = new byte[chunkSize];
+                        buffer.get(chunk);
+                        output.writeBytes(chunk);
+                    }
                 }
                 subscription.request(1);
             } catch (RuntimeException error) {

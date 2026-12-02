@@ -18,8 +18,7 @@ import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Display;
 import org.eclipse.swt.widgets.Label;
 
-import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -32,6 +31,8 @@ import java.util.function.Consumer;
  */
 final class SwtNotesPane {
     private static final long BURST_GAP_MS = 2_000;
+    private static final int MAX_HISTORIES = 10;
+    private static final String HAND_CURSOR_KEY = "codementor.handCursor";
 
     private final Display display;
     private final CoursePlayerHost.Callbacks callbacks;
@@ -50,7 +51,12 @@ final class SwtNotesPane {
     private CTabItem versionsTab;
     private final Combo versions;
     private final StyledText versionPreview;
-    private final Map<String, NotesUndoHistory> histories = new HashMap<>();
+    private final Map<String, NotesUndoHistory> histories = new LinkedHashMap<>(16, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, NotesUndoHistory> eldest) {
+            return size() > MAX_HISTORIES;
+        }
+    };
     private final Runnable autosave = this::flushPending;
     private List<LessonContent.AlternateView> alternates = List.of();
     private Color link;
@@ -124,7 +130,7 @@ final class SwtNotesPane {
         notes.setMargins(10, 8, 10, 8);
         notes.setLineSpacing(3);
         notes.setTextLimit(BilibiliCourseSource.MAX_MATERIAL_CHARS);
-        notes.setToolTipText("Ctrl+单击 [mm:ss] 跳到该时间；Ctrl+Z 撤销，Ctrl+Y 重做");
+        notes.setToolTipText("Ctrl+单击 [mm:ss] 跳到该时间；Ctrl+S 立即保存，Ctrl+Z 撤销，Ctrl+Y 重做");
         CTabItem notesTab = new CTabItem(tabs, SWT.NONE);
         notesTab.setText("笔记");
         notesTab.setControl(writing);
@@ -176,7 +182,10 @@ final class SwtNotesPane {
             if ((event.stateMask & SWT.MOD1) == 0 || composing()) return;
             int key = Character.toLowerCase(event.keyCode);
             boolean shift = (event.stateMask & SWT.SHIFT) != 0;
-            if (key == 'z' && !shift) {
+            if (key == 's' && !shift) {
+                flushPending();
+                event.doit = false;
+            } else if (key == 'z' && !shift) {
                 apply(history().undo());
                 event.doit = false;
             } else if (key == 'y' || key == 'z') {
@@ -194,6 +203,11 @@ final class SwtNotesPane {
             if (event.button != 1 || !ready()) return;
             seekAtPoint(subtitles, event.x, event.y, true);
         });
+        root.addListener(SWT.Dispose, event -> {
+            if (!display.isDisposed()) display.timerExec(-1, autosave);
+            histories.clear();
+            alternates = List.of();
+        });
         setEnabled(false);
         setStatus("");
     }
@@ -201,18 +215,25 @@ final class SwtNotesPane {
     private void installTimestampHighlight(StyledText target) {
         target.addLineStyleListener(event -> {
             // Styling only: never touches the document, the caret or an active IME composition.
-            List<StyleRange> ranges = new ArrayList<>();
-            for (Timestamps.Match match : Timestamps.find(event.lineText)) {
+            if (event.lineText.indexOf('[') < 0) return;
+            List<Timestamps.Match> matches = Timestamps.find(event.lineText);
+            if (matches.isEmpty()) return;
+            StyleRange[] styles = new StyleRange[matches.size()];
+            for (int i = 0; i < matches.size(); i++) {
+                Timestamps.Match match = matches.get(i);
                 StyleRange range = new StyleRange(event.lineOffset + match.start(), match.end() - match.start(), link, null);
                 range.underline = true;
-                ranges.add(range);
+                styles[i] = range;
             }
-            event.styles = ranges.toArray(StyleRange[]::new);
+            event.styles = styles;
         });
     }
 
     private void updateLinkCursor(StyledText target, int x, int y, boolean active, boolean lineFallback) {
         boolean over = active && ready() && timestampAtPoint(target, x, y, lineFallback) >= 0;
+        boolean wasOver = Boolean.TRUE.equals(target.getData(HAND_CURSOR_KEY));
+        if (over == wasOver) return;
+        target.setData(HAND_CURSOR_KEY, over);
         target.setCursor(over ? display.getSystemCursor(SWT.CURSOR_HAND) : null);
     }
 
@@ -232,11 +253,13 @@ final class SwtNotesPane {
             return -1;
         }
         if (offset < 0) return -1;
-        String text = target.getText();
-        int direct = Timestamps.at(text, offset);
-        if (direct >= 0 || !lineFallback) return direct;
         int lineIndex = target.getLineAtOffset(offset);
-        List<Timestamps.Match> matches = Timestamps.find(target.getLine(lineIndex));
+        String line = target.getLine(lineIndex);
+        if (line.indexOf('[') < 0) return -1;
+        int lineOffset = target.getOffsetAtLine(lineIndex);
+        int direct = Timestamps.at(line, offset - lineOffset);
+        if (direct >= 0 || !lineFallback) return direct;
+        List<Timestamps.Match> matches = Timestamps.find(line);
         return matches.isEmpty() ? -1 : matches.get(0).seconds();
     }
 
@@ -297,7 +320,7 @@ final class SwtNotesPane {
     void applyContent(LessonContent.Snapshot snapshot) {
         if (!snapshot.courseId().equals(courseId) || !snapshot.lessonId().equals(lessonId)) return;
         String subtitleText = snapshot.subtitles().isBlank()
-                ? "暂未导入本集字幕，可在右侧「跟课助手」点击「读取字幕」。" : snapshot.subtitles();
+                ? "本集还没有字幕，可在 IDEA「跟课助手」里读取或导入。" : snapshot.subtitles();
         if (!subtitles.getText().equals(subtitleText)) replaceText(subtitles, subtitleText);
         updateVersions(snapshot.alternates());
         if (!loaded) {

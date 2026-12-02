@@ -66,11 +66,13 @@ intellijPlatform {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
         changeNotes = """
-            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-01</h3>
+            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-02</h3>
             <ul>
+                <li>Reduced memory usage and UI stutter across the course library cache, review cache, editor listener, floating player, and sidebars.</li>
+                <li>Fixed Bilibili clean-mode video viewport offset when switching episodes and added manual inactive opacity adjustment with live preview.</li>
                 <li>Fixed a Windows IDEA crash when Continue Learning created the floating player’s notes controls.</li>
-                <li>Course progress, notes, subtitles and tutor conversations are shared by all projects; exercise bindings and reports stay per project. Older workspaces migrate automatically.</li>
-                <li>New floating course player with Bilibili login, clean page mode, pinning, translucency, size presets, a notes pane and configurable shortcuts.</li>
+                <li>Course progress, notes, subtitles, and tutor conversations are shared across projects; exercise bindings and reports stay per project.</li>
+                <li>Added local video folder course import alongside Bilibili courses in the floating course player.</li>
             </ul>
         """.trimIndent()
 

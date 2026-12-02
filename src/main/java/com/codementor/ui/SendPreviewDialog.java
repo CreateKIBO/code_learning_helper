@@ -64,12 +64,12 @@ public final class SendPreviewDialog extends DialogWrapper {
         JPanel panel = new JPanel(new BorderLayout(0, 8));
         panel.setBorder(JBUI.Borders.empty(8));
         panel.add(new JBLabel(
-                "<html>下列脱敏学习内容将作为请求的一部分发送到 <b>"
+                "<html>以下脱敏后的代码上下文将发送到 <b>"
                         + escapeHtml(config.endpoint())
-                        + "</b>。<br>本机文件：" + escapeHtml(context.getFilePath())
-                        + "；目标：" + escapeHtml(context.getTargetName())
-                        + "；上下文截断：" + (context.isTruncated() ? "是" : "否")
-                        + "。请在发送前自行确认。</html>"),
+                        + "</b>，发送前请确认无敏感信息：<br>文件：" + escapeHtml(context.getFilePath())
+                        + " · 目标：" + escapeHtml(context.getTargetName())
+                        + " · 已截断：" + (context.isTruncated() ? "是" : "否")
+                        + "</html>"),
                 BorderLayout.NORTH);
 
         JBTextArea preview = new JBTextArea(

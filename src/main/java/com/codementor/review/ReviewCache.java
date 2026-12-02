@@ -2,16 +2,23 @@ package com.codementor.review;
 
 import com.codementor.model.ModelRequestConfig;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-/** 小型内存 LRU 缓存；键包含代码指纹和模型配置，不会跨配置复用结果。 */
+/**
+ * 小型内存 LRU 缓存；键对代码指纹、上下文与模型配置做定长 SHA-256 摘要，
+ * 避免在缓存键中常驻数十 KB 的原始源码与画像字符串，同时保持严格隔离。
+ */
 public final class ReviewCache {
 
     private final int capacity;
-    private final Map<CacheKey, CachedReview> entries;
+    private final Map<String, CachedReview> entries;
 
     public record CachedReview(ReviewResult result, String learningReviewId) {
         public CachedReview {
@@ -28,7 +35,7 @@ public final class ReviewCache {
         this.entries = new LinkedHashMap<>(capacity, 0.75f, true) {
             @Override
             protected boolean removeEldestEntry(
-                    Map.Entry<CacheKey, CachedReview> eldest) {
+                    Map.Entry<String, CachedReview> eldest) {
                 return size() > ReviewCache.this.capacity;
             }
         };
@@ -60,44 +67,62 @@ public final class ReviewCache {
         entries.clear();
     }
 
-    private static CacheKey key(
+    private static String key(
             ReviewContext context, ModelRequestConfig config) {
-        return new CacheKey(
-                context.getFilePath(),
-                context.getTargetName(),
-                context.getTargetIdentity(),
-                context.getFingerprint(),
-                context.getReviewMode().name(),
-                context.getJavaWebContext().getRole().name(),
-                context.getJavaWebContext().getReviewFocus(),
-                List.copyOf(context.getJavaWebContext().getConcerns()),
-                context.getProjectRules(),
-                context.getProjectKnowledge(),
-                context.getModelContext(),
-                List.copyOf(context.getTechnologyTags()),
-                List.copyOf(context.getDiagnostics()),
-                config.endpoint(),
-                config.model(),
-                config.teachingLevel().name(),
-                config.promptSchemaVersion());
+        MessageDigest digest = sha256();
+        feed(digest, context.getFilePath());
+        feed(digest, context.getTargetName());
+        feed(digest, context.getTargetIdentity());
+        feed(digest, context.getFingerprint());
+        feed(digest, context.getReviewMode().name());
+        feed(digest, context.getJavaWebContext().getRole().name());
+        feed(digest, context.getJavaWebContext().getReviewFocus());
+        feedList(digest, context.getJavaWebContext().getConcerns());
+        feed(digest, context.getProjectRules());
+        feed(digest, context.getProjectKnowledge());
+        feed(digest, context.getModelContext());
+        feedList(digest, context.getTechnologyTags());
+        feedList(digest, context.getDiagnostics());
+        feed(digest, config.endpoint());
+        feed(digest, config.model());
+        feed(digest, config.teachingLevel().name());
+        feed(digest, config.promptSchemaVersion());
+        return HexFormat.of().formatHex(digest.digest());
     }
 
-    private record CacheKey(
-            String filePath,
-            String targetName,
-            String targetIdentity,
-            String codeFingerprint,
-            String reviewMode,
-            String javaWebRole,
-            String javaWebFocus,
-            List<String> javaWebConcerns,
-            String projectRules,
-            String projectKnowledge,
-            String modelContext,
-            List<String> technologyTags,
-            List<String> diagnostics,
-            String endpoint,
-            String model,
-            String teachingLevel,
-            String promptSchemaVersion) {}
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException unreachable) {
+            throw new IllegalStateException("SHA-256 unavailable", unreachable);
+        }
+    }
+
+    private static void feedInt(MessageDigest digest, int value) {
+        digest.update((byte) (value >>> 24));
+        digest.update((byte) (value >>> 16));
+        digest.update((byte) (value >>> 8));
+        digest.update((byte) value);
+    }
+
+    private static void feed(MessageDigest digest, String value) {
+        if (value == null) {
+            feedInt(digest, -1);
+            return;
+        }
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        feedInt(digest, bytes.length);
+        digest.update(bytes);
+    }
+
+    private static void feedList(MessageDigest digest, List<String> values) {
+        if (values == null) {
+            feedInt(digest, -1);
+            return;
+        }
+        feedInt(digest, values.size());
+        for (String item : values) {
+            feed(digest, item);
+        }
+    }
 }

@@ -24,6 +24,8 @@ public final class ProjectProfile {
     private final boolean truncated;
     private final long scannedAtEpochMillis;
     private final Map<String, List<ClassFacts>> bySimpleName;
+    private final Map<String, ClassFacts> byRelativePath;
+    private volatile ProjectConventions cachedConventions;
 
     public ProjectProfile(
             List<ClassFacts> classes,
@@ -40,12 +42,18 @@ public final class ProjectProfile {
         this.scannedAtEpochMillis = Math.max(0L, scannedAtEpochMillis);
 
         Map<String, List<ClassFacts>> index = new LinkedHashMap<>();
+        Map<String, ClassFacts> paths = new LinkedHashMap<>();
         for (ClassFacts facts : this.classes) {
-            if (facts.simpleName().isEmpty()) continue;
-            index.computeIfAbsent(facts.simpleName(), key -> new ArrayList<>()).add(facts);
+            if (!facts.simpleName().isEmpty()) {
+                index.computeIfAbsent(facts.simpleName(), key -> new ArrayList<>()).add(facts);
+            }
+            if (!facts.relativePath().isEmpty()) {
+                paths.putIfAbsent(facts.relativePath(), facts);
+            }
         }
         index.replaceAll((key, value) -> List.copyOf(value));
         this.bySimpleName = Map.copyOf(index);
+        this.byRelativePath = Map.copyOf(paths);
     }
 
     public static ProjectProfile empty() {
@@ -84,6 +92,22 @@ public final class ProjectProfile {
 
     public boolean containsSimpleName(String simpleName) {
         return simpleName != null && bySimpleName.containsKey(simpleName);
+    }
+
+    /** 按相对路径 O(1) 查找主类型，避免在每次请求格式化时遍历全部类型。 */
+    public ClassFacts findByRelativePath(String relativePath) {
+        if (relativePath == null || relativePath.isEmpty()) return null;
+        return byRelativePath.get(relativePath);
+    }
+
+    /** 惰性缓存常见写法分析；画像不可变，同一份画像无需在每次请求重复扫描全部类。 */
+    public ProjectConventions conventions() {
+        ProjectConventions result = cachedConventions;
+        if (result == null) {
+            result = ProjectConventions.analyze(this);
+            cachedConventions = result;
+        }
+        return result;
     }
 
     /** 直接继承或实现了给定简单名的项目类型，按扫描顺序返回。 */
