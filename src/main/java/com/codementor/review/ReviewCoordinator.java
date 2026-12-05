@@ -77,6 +77,22 @@ public final class ReviewCoordinator implements Disposable {
         return project.getService(ReviewCoordinator.class);
     }
 
+    /**
+     * True when manual mentor requests are enabled. Otherwise explains that nothing was sent and offers to
+     * open the settings, instead of ignoring the click.
+     */
+    public static boolean confirmEnabledForManualRequest(Project project) {
+        if (CodeMentorSettings.getInstance().isReviewEnabled()) return true;
+        int choice = Messages.showYesNoDialog(project,
+                "CodeMentor 的评审与导师功能已在设置中关闭，所以这次没有发送任何请求。\n要打开设置重新启用吗？",
+                "CodeMentor 已关闭", "打开设置", "取消", Messages.getInformationIcon());
+        if (choice == Messages.YES && !project.isDisposed()) {
+            com.intellij.openapi.options.ShowSettingsUtil.getInstance()
+                    .showSettingsDialog(project, com.codementor.settings.CodeMentorConfigurable.class);
+        }
+        return false;
+    }
+
     public void review(Editor editor, PsiFile psiFile, Trigger trigger) {
         review(editor, psiFile, trigger, null, ReviewMode.REVIEW);
     }
@@ -111,7 +127,11 @@ public final class ReviewCoordinator implements Disposable {
             return;
         }
         CodeMentorSettings settings = CodeMentorSettings.getInstance();
-        if (!settings.isReviewEnabled()) return;
+        if (!settings.isReviewEnabled()) {
+            // A save-triggered review stays silent; a click must never be a silent no-op.
+            if (trigger == Trigger.MANUAL) confirmEnabledForManualRequest(project);
+            return;
+        }
 
         final ModelRequestConfig config = ModelTaskGuards.captureConfig(message -> {
             if (trigger == Trigger.MANUAL) {

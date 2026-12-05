@@ -34,6 +34,8 @@ abstract class AbstractMentorAction extends AnAction implements DumbAware {
             return;
         }
 
+        // Ask before collecting a question: typing one only to learn the feature is off wastes the input.
+        if (!ReviewCoordinator.confirmEnabledForManualRequest(project)) return;
         String learningGoal = requestLearningGoal(project);
         if (learningGoal == null) return;
 
@@ -51,10 +53,7 @@ abstract class AbstractMentorAction extends AnAction implements DumbAware {
     public final void update(@NotNull AnActionEvent event) {
         Editor editor = event.getData(CommonDataKeys.EDITOR);
         VirtualFile file = event.getData(CommonDataKeys.VIRTUAL_FILE);
-        boolean enabled = editor != null
-                && file != null
-                && "java".equalsIgnoreCase(file.getExtension());
-        event.getPresentation().setEnabledAndVisible(enabled);
+        event.getPresentation().setEnabledAndVisible(MentorTargets.whyUnavailable(editor, file) == null);
     }
 
     @Override

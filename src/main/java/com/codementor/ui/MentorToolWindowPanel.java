@@ -907,6 +907,16 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
 
         FileEditorManager fileEditorManager = FileEditorManager.getInstance(project);
         PsiDocumentManager psiDocumentManager = PsiDocumentManager.getInstance(project);
+        // Calling actionPerformed directly skips the action's update(); apply the same check here so a
+        // click with no Java editor explains itself instead of doing nothing.
+        var selected = fileEditorManager.getSelectedTextEditor();
+        String unavailable = com.codementor.action.MentorTargets.whyUnavailable(selected,
+                selected == null ? null
+                        : com.intellij.openapi.fileEditor.FileDocumentManager.getInstance().getFile(selected.getDocument()));
+        if (unavailable != null) {
+            Messages.showInfoMessage(project, unavailable, "CodeMentor");
+            return;
+        }
 
         DataContext dataContext = dataId -> {
             if (dataId.equals(CommonDataKeys.PROJECT.getName())) {
