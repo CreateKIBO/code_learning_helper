@@ -912,7 +912,17 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         JPanel body = new JPanel(new BorderLayout(0, 6));
         body.add(fields, BorderLayout.NORTH);
         body.add(new JBScrollPane(links), BorderLayout.CENTER);
-        if (!showDialog("手动导入目录", "保存课程", body)) return;
+        // Validated inside the dialog: a mistake keeps it open with everything the learner pasted.
+        if (!showDialog("手动导入目录", "保存课程", body, () -> {
+            ManualCourseProblem problem = manualCourseProblem(title.getText(), partCount.getText(), links.getText());
+            if (problem == null) return null;
+            JComponent field = switch (problem.field()) {
+                case TITLE -> title;
+                case PART_COUNT -> partCount;
+                case LINKS -> links;
+            };
+            return new com.intellij.openapi.ui.ValidationInfo(problem.message(), field);
+        })) return;
         try {
             int count = partCount.getText().isBlank() ? 0 : Integer.parseInt(partCount.getText().strip());
             CourseView saved = library.importCourse(BilibiliCourseSource.manualCourse(title.getText(), links.getText(), count));
@@ -924,6 +934,55 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         } catch (IllegalArgumentException | IllegalStateException error) {
             setStatus(error.getMessage());
         }
+    }
+
+    enum ManualField { TITLE, PART_COUNT, LINKS }
+
+    record ManualCourseProblem(ManualField field, String message) {}
+
+    /** What is wrong with the manual catalogue form, or null; parses exactly like saving does (no network). */
+    static @Nullable ManualCourseProblem manualCourseProblem(String title, String partCount, String links) {
+        String cleanTitle = title == null ? "" : title.strip();
+        if (cleanTitle.isEmpty() || cleanTitle.length() > 150) {
+            return new ManualCourseProblem(ManualField.TITLE, "请输入 1 至 150 字的课程名称。");
+        }
+        int count;
+        try {
+            count = partCount == null || partCount.isBlank() ? 0 : Integer.parseInt(partCount.strip());
+        } catch (NumberFormatException invalid) {
+            return new ManualCourseProblem(ManualField.PART_COUNT, "分 P 总数请填写整数，或留空。");
+        }
+        if (count < 0) return new ManualCourseProblem(ManualField.PART_COUNT, "分 P 总数不能是负数。");
+        String text = links == null ? "" : links;
+        // Point at the first bad line instead of a generic (or English URI parser) message.
+        List<String> lines = text.lines().toList();
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i).strip();
+            if (line.isEmpty()) continue;
+            try {
+                BilibiliCourseSource.manualCourse(cleanTitle, line, 0);
+            } catch (IllegalArgumentException invalid) {
+                String reason = invalid.getMessage() == null || invalid.getMessage().isBlank()
+                        || invalid.getCause() instanceof java.net.URISyntaxException
+                        ? "不是有效的网址" : invalid.getMessage();
+                return new ManualCourseProblem(ManualField.LINKS, "第 " + (i + 1) + " 行：" + reason);
+            }
+        }
+        try {
+            BilibiliCourseSource.manualCourse(cleanTitle, text, count);
+            return null;
+        } catch (IllegalArgumentException invalid) {
+            String message = invalid.getMessage() == null ? "课节链接无法识别。" : invalid.getMessage();
+            return new ManualCourseProblem(message.contains("分 P 总数") ? ManualField.PART_COUNT : ManualField.LINKS, message);
+        }
+    }
+
+    /** What is wrong with a self-test answer, or null. */
+    static @Nullable String selfTestAnswerProblem(String answer) {
+        String text = answer == null ? "" : answer.strip();
+        if (text.isEmpty()) return "请先写下你的回答。";
+        if (text.length() > 2_000) return "回答最多 2000 字，当前 " + text.length() + " 字，请精简后再提交。";
+        return null;
     }
 
     // ------------------------------------------------------------------ playback
@@ -1219,12 +1278,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         prompt.setText(exercise.selfTest());
         body.add(new JBScrollPane(prompt), BorderLayout.NORTH);
         body.add(new JBScrollPane(answer), BorderLayout.CENTER);
-        if (!showDialog("本集自测", "提交回答", body)) return;
+        if (!showDialog("本集自测", "提交回答", body, () -> {
+            String problem = selfTestAnswerProblem(answer.getText());
+            return problem == null ? null : new com.intellij.openapi.ui.ValidationInfo(problem, answer);
+        })) return;
         String text = answer.getText().strip();
-        if (text.isBlank() || text.length() > 2_000) {
-            setStatus("请输入 1 至 2000 字的自测回答。");
-            return;
-        }
         withLatestNotes(() -> requestTutor(Task.SELF_TEST, null, text, id, lessonKey));
     }
 
@@ -1469,16 +1527,35 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     }
 
     private boolean showDialog(String title, String action, JComponent component) {
-        return new DialogWrapper(project, true) {
-            {
-                setTitle(title);
-                setOKButtonText(action);
-                setCancelButtonText("取消");
-                init();
-            }
+        return showDialog(title, action, component, () -> null);
+    }
 
-            @Override protected JComponent createCenterPanel() { return component; }
-        }.showAndGet();
+    /** OK runs {@code validator} first; a problem keeps the dialog open and marks the field. */
+    private boolean showDialog(String title, String action, JComponent component,
+                               java.util.function.Supplier<com.intellij.openapi.ui.ValidationInfo> validator) {
+        return new FormDialog(project, title, action, component, validator).showAndGet();
+    }
+
+    static final class FormDialog extends DialogWrapper {
+        private final JComponent component;
+        private final java.util.function.Supplier<com.intellij.openapi.ui.ValidationInfo> validator;
+
+        FormDialog(Project project, String title, String action, JComponent component,
+                   java.util.function.Supplier<com.intellij.openapi.ui.ValidationInfo> validator) {
+            super(project, true);
+            this.component = component;
+            this.validator = validator;
+            setTitle(title);
+            setOKButtonText(action);
+            setCancelButtonText("取消");
+            init();
+        }
+
+        @Override protected JComponent createCenterPanel() { return component; }
+
+        @Override protected @Nullable com.intellij.openapi.ui.ValidationInfo doValidate() { return validator.get(); }
+
+        @Nullable com.intellij.openapi.ui.ValidationInfo validateForTests() { return doValidate(); }
     }
 
     static int positionSeconds(String input) {

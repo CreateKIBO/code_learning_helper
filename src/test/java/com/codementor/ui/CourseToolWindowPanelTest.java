@@ -164,6 +164,57 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         }
     }
 
+    public void testManualCatalogueMistakesPointAtTheFieldAndLine() {
+        String good = "https://www.bilibili.com/video/" + VIDEO + "/?p=2";
+        assertNull(CourseToolWindowPanel.manualCourseProblem("Java", "", good));
+        assertNull(CourseToolWindowPanel.manualCourseProblem("Java", " 3 ", good));
+
+        var title = CourseToolWindowPanel.manualCourseProblem("  ", "", good);
+        assertEquals(CourseToolWindowPanel.ManualField.TITLE, title.field());
+
+        var count = CourseToolWindowPanel.manualCourseProblem("Java", "三", good);
+        assertEquals(CourseToolWindowPanel.ManualField.PART_COUNT, count.field());
+        assertEquals(CourseToolWindowPanel.ManualField.PART_COUNT,
+                CourseToolWindowPanel.manualCourseProblem("Java", "-1", good).field());
+        var tooFew = CourseToolWindowPanel.manualCourseProblem("Java", "1", good);
+        assertEquals("p=2 needs at least two parts", CourseToolWindowPanel.ManualField.PART_COUNT, tooFew.field());
+
+        var secondLine = CourseToolWindowPanel.manualCourseProblem("Java", "",
+                good + "\n\nhttps://www.youtube.com/watch?v=x");
+        assertEquals(CourseToolWindowPanel.ManualField.LINKS, secondLine.field());
+        assertTrue(secondLine.message(), secondLine.message().startsWith("第 3 行："));
+        var malformed = CourseToolWindowPanel.manualCourseProblem("Java", "", "https://www.bilibili.com/video/BV 1");
+        assertEquals("第 1 行：不是有效的网址", malformed.message());
+        var expandTwo = CourseToolWindowPanel.manualCourseProblem("Java", "3", good + "\n" + good.replace("p=2", "p=3"));
+        assertEquals(CourseToolWindowPanel.ManualField.LINKS, expandTwo.field());
+        assertEquals(CourseToolWindowPanel.ManualField.LINKS,
+                CourseToolWindowPanel.manualCourseProblem("Java", "", "   ").field());
+    }
+
+    public void testFormDialogsValidateBeforeClosingSoInputIsKept() throws Throwable {
+        assertNull(CourseToolWindowPanel.selfTestAnswerProblem("下标从 0 开始，所以最后一个是 length - 1"));
+        assertNotNull(CourseToolWindowPanel.selfTestAnswerProblem("   "));
+        assertTrue(CourseToolWindowPanel.selfTestAnswerProblem("答".repeat(2_001)).contains("2001"));
+
+        com.intellij.testFramework.EdtTestUtil.runInEdtAndWait(() -> {
+            JTextArea answer = new JTextArea("   ");
+            var dialog = new CourseToolWindowPanel.FormDialog(getProject(), "本集自测", "提交回答", new javax.swing.JPanel(),
+                    () -> {
+                        String problem = CourseToolWindowPanel.selfTestAnswerProblem(answer.getText());
+                        return problem == null ? null : new com.intellij.openapi.ui.ValidationInfo(problem, answer);
+                    });
+            try {
+                var info = dialog.validateForTests();
+                assertNotNull("a blank answer keeps the dialog open", info);
+                assertSame(answer, info.component);
+                answer.setText("先判断数组是否为空");
+                assertNull(dialog.validateForTests());
+            } finally {
+                com.intellij.openapi.util.Disposer.dispose(dialog.getDisposable());
+            }
+        });
+    }
+
     public void testRemovalWarningExplainsWhatIsDeleted() {
         String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
         for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {
