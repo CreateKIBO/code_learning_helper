@@ -303,6 +303,33 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         }
     }
 
+    public void testAFinishedStepNeverLeavesItsProgressMessageBehind() throws Exception {
+        // A manual catalogue lesson without a part ID goes through "正在定位本集视频…" before playing.
+        String manualId = "season:" + UUID.randomUUID();
+        var manual = new CourseData.Course(manualId, "手动目录");
+        manual.lessons.add(new CourseData.Lesson("BVnotValid", 0, 1, "无效课节"));
+        library.importCourse(manual);
+        ProjectCourseState.getInstance(getProject()).setActiveCourseId(manualId);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            ((JButton) named(panel, "继续学习")).doClick();
+            assertEquals("正在定位本集视频…", panel.statusTextForTests());
+            for (int i = 0; i < 50 && "正在定位本集视频…".equals(panel.statusTextForTests()); i++) {
+                Thread.sleep(20);
+                settle();
+            }
+            assertFalse("the step finished; its progress message must not stay",
+                    panel.statusTextForTests().startsWith("正在"));
+            assertTrue("the panel is idle again", named(panel, "继续学习").isEnabled());
+        } finally {
+            panel.dispose();
+            library.remove(manualId);
+            library.flush().get(10, TimeUnit.SECONDS);
+            ProjectCourseState.getInstance(getProject()).setActiveCourseId(courseId);
+        }
+    }
+
     public void testRemovalWarningExplainsWhatIsDeleted() {
         String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
         for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {

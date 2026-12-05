@@ -175,6 +175,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private long notesRevision;
     private volatile boolean disposed;
     private String operation;
+    private String operationMessage;
     private CancellableRequest pending;
 
     CourseToolWindowPanel(Project project) {
@@ -1470,6 +1471,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private String begin(String message) {
         operation = UUID.randomUUID().toString();
+        operationMessage = message;
         setStatus(message);
         updateActions();
         return operation;
@@ -1479,6 +1481,10 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         if (disposed || !id.equals(operation)) return;
         operation = null;
         pending = null;
+        // A finished step must not keep saying "正在…": clear its own message unless something replaced it.
+        // The action may set a new status or begin the next step.
+        if (operationMessage != null && operationMessage.equals(status.getText())) setStatus("");
+        operationMessage = null;
         updateActions();
         action.run();
     }
