@@ -309,6 +309,35 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         assertEquals("the saved confirmation still arrives on the EDT", List.of(7L), host.savedRevisions);
     }
 
+    public void testAMissingLocalFileDuringPlaybackIsExplainedAndKeepsTheReachedPosition() throws Exception {
+        service.setBackgroundExecutorForTests(pending::add);
+        Path video = Files.write(root.resolve("04 事务.mp4"), new byte[]{9});
+        String courseId = localCourse(video);
+        String lessonId = library.course(courseId).lessons().get(0).id();
+        service.continueLearning(getProject(), courseId, lessonId);
+        runBackground();
+        var opened = host.requests.get(0);
+        service.sample(opened.generation(), "playing", 95, opened.video(), 1);
+
+        service.mediaProblem(opened.generation() - 1, "missing");
+        assertEquals("a report from an older page is ignored", "", service.state().message());
+
+        service.mediaProblem(opened.generation(), "missing");
+        assertTrue(service.state().message(), service.state().message().contains("找不到本地视频文件"));
+        assertTrue(service.state().message().endsWith("04 事务.mp4"));
+        flush();
+        assertEquals(95, library.course(courseId).lesson(lessonId).seconds());
+
+        service.mediaProblem(opened.generation(), "unsupported");
+        assertTrue(service.state().message().contains("系统播放器"));
+    }
+
+    public void testMediaProblemsAreIgnoredForBilibiliPages() throws Exception {
+        service.continueLearning(getProject(), VIDEO, null);
+        service.mediaProblem(host.requests.get(0).generation(), "missing");
+        assertEquals("", service.state().message());
+    }
+
     private void flush() throws Exception {
         library.flush().get(5, TimeUnit.SECONDS);
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();

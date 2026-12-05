@@ -32,6 +32,9 @@ interface CoursePlayerHost {
 
         void cleanState(long generation, String state);
 
+        /** The local player page could not play its file: {@code missing}, {@code unreadable} or {@code unsupported}. */
+        void mediaProblem(long generation, String kind);
+
         void navigate(int delta);
 
         void openInBrowser();

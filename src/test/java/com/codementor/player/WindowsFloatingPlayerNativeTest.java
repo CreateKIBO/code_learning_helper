@@ -113,6 +113,7 @@ public class WindowsFloatingPlayerNativeTest extends LightPlatformTestCase {
     private record Recording(CompletableFuture<Void> closed) implements CoursePlayerHost.Callbacks {
         @Override public void sample(long generation, String kind, double seconds, String video, int part) {}
         @Override public void cleanState(long generation, String state) {}
+        @Override public void mediaProblem(long generation, String kind) {}
         @Override public void navigate(int delta) {}
         @Override public void openInBrowser() {}
         @Override public void preferencesChanged(PlayerPreferences.Snapshot preferences) {}

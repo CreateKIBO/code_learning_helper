@@ -465,6 +465,21 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     }
 
     @Override
+    public void mediaProblem(long generation, String kind) {
+        PlaybackTracker.Target target = tracker.target();
+        if (target == null || generation != tracker.generation() || activeLocalFile == null) return;
+        // Keep the position reached before the file went away.
+        persist(tracker.flush(now()));
+        Path name = activeLocalFile.getFileName();
+        String file = name == null ? activeLocalFile.toString() : name.toString();
+        setMessage(switch (kind) {
+            case "missing" -> "找不到本地视频文件（可能已移动、删除或磁盘已断开）：" + file;
+            case "unreadable" -> "没有权限读取本地视频文件：" + file;
+            default -> "内置播放器不支持这个视频的格式或编码，可在播放器「更多」中用系统播放器打开：" + file;
+        });
+    }
+
+    @Override
     public void cleanState(long generation, String state) {
         if (generation != tracker.generation()) return;
         if ("clean-unavailable".equals(state)) setMessage("未识别到播放器区域，已保留完整页面。");

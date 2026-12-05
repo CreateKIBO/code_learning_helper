@@ -51,7 +51,10 @@ import java.util.Set;
  */
 final class WindowsFloatingPlayer implements CoursePlayerHost {
     private static final Logger LOG = Logger.getInstance(WindowsFloatingPlayer.class);
-    private static final Set<String> KINDS = Set.of("playing", "paused", "clean-on", "clean-off", "clean-unavailable");
+    private static final Set<String> KINDS = Set.of("playing", "paused", "clean-on", "clean-off", "clean-unavailable",
+            "missing", "unreadable", "unsupported");
+    /** Reported by the local player page when the video cannot be played. */
+    private static final Set<String> MEDIA_PROBLEMS = Set.of("missing", "unreadable", "unsupported");
     private static final int FADE_STEP_MS = 24;
     private static final int MAX_POPUPS = 3;
 
@@ -753,6 +756,10 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
                 || !(arguments[5] instanceof Number partNumber)) return;
         if (gen.longValue() != generation || !KINDS.contains(kind)) return;
         long sampleGeneration = gen.longValue();
+        if (MEDIA_PROBLEMS.contains(kind)) {
+            if (request != null && request.local()) edt(() -> callbacks.mediaProblem(sampleGeneration, kind));
+            return;
+        }
         if (kind.startsWith("clean-")) {
             if ("clean-unavailable".equals(kind)) edt(() -> callbacks.cleanState(sampleGeneration, kind));
             return;

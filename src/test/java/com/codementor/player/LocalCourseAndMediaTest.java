@@ -194,6 +194,38 @@ class LocalCourseAndMediaTest {
     }
 
     @Test
+    void missingOrUnreadableVideosAreReportedDistinctlyFromUnsupportedFormats(@TempDir Path temp) throws Exception {
+        Path video = Files.write(temp.resolve("01.mp4"), new byte[]{1, 2, 3, 4});
+        LocalMediaServer server = new LocalMediaServer();
+        try {
+            URI player = server.register(video, null, "__codementor_ProblemTest01", 4, CourseIds.localVideoId("01"), 1, 0);
+            URI videoUri = URI.create(player.toASCIIString().replace("/player/", "/video/"));
+            HttpClient client = HttpClient.newHttpClient();
+            String html = client.send(HttpRequest.newBuilder(player).GET().build(),
+                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)).body();
+            assertTrue(html.contains("method: 'HEAD'"), "the page asks the server why playback failed");
+            assertTrue(html.contains("r.status === 404 ? 'missing' : r.status === 403 ? 'unreadable' : 'unsupported'"));
+            assertTrue(html.contains("找不到这个视频文件"));
+            assertEquals(206, client.send(HttpRequest.newBuilder(videoUri).header("Range", "bytes=0-1").GET().build(),
+                    HttpResponse.BodyHandlers.ofByteArray()).statusCode());
+
+            if (video.toFile().setReadable(false) && !Files.isReadable(video)) {
+                assertEquals(403, client.send(HttpRequest.newBuilder(videoUri).GET().build(),
+                        HttpResponse.BodyHandlers.discarding()).statusCode(), "no read permission");
+                assertTrue(video.toFile().setReadable(true));
+            }
+
+            Files.delete(video);
+            assertEquals(404, client.send(HttpRequest.newBuilder(videoUri).GET().build(),
+                    HttpResponse.BodyHandlers.discarding()).statusCode(), "moved or deleted while playing");
+            assertEquals(404, client.send(HttpRequest.newBuilder(videoUri).method("HEAD", HttpRequest.BodyPublishers.noBody())
+                    .build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+        } finally {
+            server.dispose();
+        }
+    }
+
+    @Test
     void localMediaServerStreamsRangesSubtitlesAndBlocksUnauthorizedUrls(@TempDir Path temp) throws Exception {
         Path video = temp.resolve("01-test.mp4");
         byte[] payload = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".getBytes(StandardCharsets.US_ASCII);

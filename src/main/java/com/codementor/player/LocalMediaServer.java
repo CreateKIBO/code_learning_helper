@@ -242,7 +242,12 @@ public final class LocalMediaServer implements Disposable {
 
     private void serveVideo(HttpExchange exchange, Path videoFile, boolean headOnly) throws IOException {
         if (!Files.isRegularFile(videoFile)) {
+            // Moved, deleted or on a disconnected drive; the player page tells the learner which.
             sendEmpty(exchange, 404);
+            return;
+        }
+        if (!Files.isReadable(videoFile)) {
+            sendEmpty(exchange, 403);
             return;
         }
         long total = Files.size(videoFile);
@@ -268,25 +273,39 @@ public final class LocalMediaServer implements Disposable {
         }
 
         long length = total == 0 ? 0 : (end - start + 1);
-        if (partial) {
-            headers.set("Content-Range", "bytes " + start + "-" + end + "/" + total);
-            exchange.sendResponseHeaders(206, headOnly ? -1 : length);
-        } else {
-            exchange.sendResponseHeaders(200, headOnly ? -1 : length);
+        // Open before any header is sent: a file locked or denied at this point becomes a clean 403
+        // instead of a connection that dies after a 200/206 promise.
+        RandomAccessFile opened = null;
+        if (!headOnly && length > 0) {
+            try {
+                opened = new RandomAccessFile(videoFile.toFile(), "r");
+            } catch (IOException denied) {
+                headers.remove("Content-Type");
+                headers.remove("Accept-Ranges");
+                sendEmpty(exchange, 403);
+                return;
+            }
         }
-        if (headOnly || length <= 0) return;
-
-        try (RandomAccessFile raf = new RandomAccessFile(videoFile.toFile(), "r");
-             OutputStream out = exchange.getResponseBody()) {
-            raf.seek(start);
-            byte[] buffer = new byte[STREAM_BUFFER_BYTES];
-            long remaining = length;
-            while (remaining > 0) {
-                int toRead = (int) Math.min(buffer.length, remaining);
-                int read = raf.read(buffer, 0, toRead);
-                if (read < 0) break;
-                out.write(buffer, 0, read);
-                remaining -= read;
+        // The file is closed even when the client aborts while the headers are being sent (scrubbing).
+        try (RandomAccessFile raf = opened) {
+            if (partial) {
+                headers.set("Content-Range", "bytes " + start + "-" + end + "/" + total);
+                exchange.sendResponseHeaders(206, headOnly ? -1 : length);
+            } else {
+                exchange.sendResponseHeaders(200, headOnly ? -1 : length);
+            }
+            if (raf == null) return;
+            try (OutputStream out = exchange.getResponseBody()) {
+                raf.seek(start);
+                byte[] buffer = new byte[STREAM_BUFFER_BYTES];
+                long remaining = length;
+                while (remaining > 0) {
+                    int toRead = (int) Math.min(buffer.length, remaining);
+                    int read = raf.read(buffer, 0, toRead);
+                    if (read < 0) break;
+                    out.write(buffer, 0, read);
+                    remaining -= read;
+                }
             }
         }
     }
@@ -374,7 +393,7 @@ public final class LocalMediaServer implements Disposable {
                         <option value="2">2.0x</option>
                       </select>
                     </div>
-                    <div id="err"><p>该视频格式或编码暂不支持内置播放。<br>请点击右上角「更多 → 用系统默认播放器打开」。</p></div>
+                    <div id="err"><p id="err-text">该视频格式或编码暂不支持内置播放。<br>请点击右上角「更多 → 用系统默认播放器打开」。</p></div>
                   </div>
                   <script>
                     (function () {
@@ -409,8 +428,29 @@ public final class LocalMediaServer implements Disposable {
                         }
                         v.playbackRate = Number(speed.value) || 1;
                       });
-                      v.addEventListener('error', function () {
+                      var problemShown = false;
+                      function showProblem(kind) {
+                        if (problemShown) return;
+                        problemShown = true;
+                        var text = document.getElementById('err-text');
+                        if (kind === 'missing') {
+                          text.textContent = '找不到这个视频文件：它可能已被移动、删除，或所在磁盘已断开。'
+                              + '恢复文件后，在 IDEA「跟课助手」中刷新本地课程再播放。';
+                        } else if (kind === 'unreadable') {
+                          text.textContent = '没有权限读取这个视频文件，或它正被其他程序独占。请检查文件权限后重试。';
+                        }
                         err.style.display = 'flex';
+                        try {
+                          if (typeof window[fn] === 'function') window[fn](g, kind, -1, -1, videoId, part);
+                        } catch (e) {}
+                      }
+                      v.addEventListener('error', function () {
+                        // A 404 or 403 also surfaces as a media error; ask the server which it was.
+                        fetch(v.currentSrc || v.src, { method: 'HEAD', cache: 'no-store' })
+                          .then(function (r) {
+                            showProblem(r.status === 404 ? 'missing' : r.status === 403 ? 'unreadable' : 'unsupported');
+                          })
+                          .catch(function () { showProblem('unsupported'); });
                       });
                       function report(force) {
                         try {
