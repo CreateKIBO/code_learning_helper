@@ -141,6 +141,23 @@ public final class LocalCourseSource {
         return course;
     }
 
+    /**
+     * Sibling subtitles to import after a folder refresh: only for lessons that are new or had no subtitle
+     * file yet. A subtitle the learner chose for an existing lesson is never replaced by a rescan.
+     */
+    public static List<ScannedLesson> subtitlesToImportOnRefresh(@Nullable CourseData.CourseView before,
+                                                                 List<ScannedLesson> scanned) {
+        List<ScannedLesson> result = new ArrayList<>();
+        for (ScannedLesson item : scanned) {
+            if (item.subtitlePath() == null) continue;
+            CourseData.LessonView existing = before == null ? null : before.lesson(item.lessonId());
+            if (existing == null || existing.subtitlePath() == null || existing.subtitlePath().isBlank()) {
+                result.add(item);
+            }
+        }
+        return result;
+    }
+
     public static @Nullable Path findSiblingSubtitle(Path videoPath) {
         return findSiblingSubtitle(videoPath, new HashMap<>());
     }

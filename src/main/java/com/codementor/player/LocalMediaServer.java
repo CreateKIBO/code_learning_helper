@@ -94,6 +94,10 @@ public final class LocalMediaServer implements Disposable {
         if (!BilibiliPageScripts.isBridgeName(bridgeName)) {
             throw new IllegalArgumentException("invalid bridge name");
         }
+        // The ID is written into the player page's script; it comes from catalog.json, so check its shape.
+        if (!PlayerNavigationPolicy.isVideo(videoId)) {
+            throw new IllegalArgumentException("invalid video id");
+        }
         String token = randomToken(16);
         int activePort;
         synchronized (lock) {

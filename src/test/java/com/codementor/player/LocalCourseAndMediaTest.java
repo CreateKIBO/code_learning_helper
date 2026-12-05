@@ -106,6 +106,45 @@ class LocalCourseAndMediaTest {
     }
 
     @Test
+    void refreshKeepsAnExplicitlyChosenSubtitleAndOnlyImportsNewOnes(@TempDir Path temp) throws Exception {
+        Path dir = temp.resolve("JavaWeb");
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve("01-Servlet.mp4"), "a");
+        Files.writeString(dir.resolve("01-Servlet.srt"), "1\n00:00:01,000 --> 00:00:02,000\n自动字幕\n");
+        Files.writeString(dir.resolve("02-Filter.mp4"), "b");
+        Path chosen = Files.writeString(temp.resolve("01-修正版.srt"), "1\n00:00:01,000 --> 00:00:02,000\n修正字幕\n");
+
+        CourseLibraryCore library = new CourseLibraryCore(temp.resolve("store"), Runnable::run, Runnable::run,
+                () -> 1_000L, err -> { throw new AssertionError(err); });
+        library.load().get(5, TimeUnit.SECONDS);
+        var scan1 = LocalCourseSource.scan(List.of(dir), true);
+        CourseData.CourseView first = library.importCourse(LocalCourseSource.buildCourse(
+                scan1.suggestedTitle(), scan1.sourceRoot(), true, scan1.lessons()));
+        String servlet = first.lessons().get(0).id();
+        String filter = first.lessons().get(1).id();
+        assertTrue(first.lesson(servlet).subtitlePath().endsWith("01-Servlet.srt"));
+        assertEquals("", first.lesson(filter).subtitlePath());
+
+        // The learner picks a corrected subtitle for lesson 1; later a subtitle appears for lesson 2.
+        library.setSubtitlePath(first.id(), servlet, chosen.toString());
+        Files.writeString(dir.resolve("02-Filter.srt"), "1\n00:00:03,000 --> 00:00:04,000\n过滤器\n");
+        Files.writeString(dir.resolve("03-Listener.mp4"), "c");
+        Files.writeString(dir.resolve("03-Listener.vtt"), "WEBVTT\n\n00:05.000 --> 00:06.000\n监听器\n");
+        CourseData.CourseView before = library.course(first.id());
+        var scan2 = LocalCourseSource.scan(List.of(dir), true);
+        CourseData.CourseView refreshed = library.importCourse(LocalCourseSource.buildCourse(
+                scan2.suggestedTitle(), scan2.sourceRoot(), true, scan2.lessons()));
+
+        assertEquals(chosen.toString(), refreshed.lesson(servlet).subtitlePath(), "the chosen subtitle survives a rescan");
+        assertTrue(refreshed.lesson(filter).subtitlePath().endsWith("02-Filter.srt"), "a missing subtitle is filled in");
+        List<String> toImport = LocalCourseSource.subtitlesToImportOnRefresh(before, scan2.lessons()).stream()
+                .map(LocalCourseSource.ScannedLesson::fileName).toList();
+        assertEquals(List.of("02-Filter.mp4", "03-Listener.mp4"), toImport,
+                "only lessons that had no subtitle (or are new) get the sibling transcript");
+        assertEquals(3, LocalCourseSource.subtitlesToImportOnRefresh(null, scan2.lessons()).size());
+    }
+
+    @Test
     void parsesUtf8BomGb18030SrtAndWebVttSubtitles(@TempDir Path temp) throws Exception {
         Path gbkSrt = temp.resolve("demo.srt");
         String srt = "1\r\n00:01:05,500 --> 00:01:09,000\r\n<i>第一行</i>\r\n中文说明\r\n\r\n"
@@ -142,12 +181,15 @@ class LocalCourseAndMediaTest {
             assertNotEquals(first, second, "each registration gets its own token");
             assertTrue(server.isOwnPlayerUrl(first.toASCIIString()));
             assertThrows(IllegalArgumentException.class,
-                    () -> server.register(prepared, "x'];alert(1)//", 1, "local:abc", 1, 0));
+                    () -> server.register(prepared, "x'];alert(1)//", 1, CourseIds.localVideoId("lesson"), 1, 0));
+            assertThrows(IllegalArgumentException.class,
+                    () -> server.register(prepared, bridge, 1, "local:x'];alert(1)//", 1, 0),
+                    "a tampered catalog cannot inject script into the local player page");
         } finally {
             server.dispose();
         }
         LocalMediaServer.Prepared stale = new LocalMediaServer.Prepared(video, null);
-        assertThrows(java.io.IOException.class, () -> server.register(stale, bridge, 3, "local:abc", 1, 0),
+        assertThrows(java.io.IOException.class, () -> server.register(stale, bridge, 3, CourseIds.localVideoId("lesson"), 1, 0),
                 "a disposed server refuses new registrations");
     }
 

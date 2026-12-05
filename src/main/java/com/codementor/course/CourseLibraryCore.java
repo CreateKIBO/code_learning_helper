@@ -280,7 +280,10 @@ public final class CourseLibraryCore {
                 if (!lesson.title.isBlank()) previous.title = lesson.title;
                 if (lesson.cid > 0) previous.cid = lesson.cid;
                 if (!lesson.localPath.isBlank()) previous.localPath = lesson.localPath;
-                if (!lesson.subtitlePath.isBlank()) previous.subtitlePath = lesson.subtitlePath;
+                // A subtitle the learner picked explicitly wins over the sibling file a rescan finds.
+                if (previous.subtitlePath.isBlank() && !lesson.subtitlePath.isBlank()) {
+                    previous.subtitlePath = lesson.subtitlePath;
+                }
                 merged.add(previous);
             }
         }

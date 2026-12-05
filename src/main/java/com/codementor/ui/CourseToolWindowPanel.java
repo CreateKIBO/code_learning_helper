@@ -740,6 +740,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private void refreshLocalCourse() {
         if (course == null || course.sourceRoot().isBlank()) return;
         String sourceRoot = course.sourceRoot();
+        CourseView before = course;
         String currentTitle = course.title();
         boolean recursive = course.recursive();
         // The folder may live on a slow or disconnected drive: check it on the I/O thread, not the EDT.
@@ -762,7 +763,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 return;
             }
             rebuildCourses(refreshed.id());
-            importDiscoveredSubtitles(refreshed.id(), scan.lessons(),
+            importDiscoveredSubtitles(refreshed.id(), LocalCourseSource.subtitlesToImportOnRefresh(before, scan.lessons()),
                     "已刷新 " + refreshed.lessons().size() + " 集本地课程");
         });
     }
@@ -780,10 +781,17 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             for (LocalCourseSource.ScannedLesson item : withSubs) {
                 try {
                     String transcript = LocalSubtitleParser.toTranscript(item.subtitlePath());
-                    library.updateSubtitles(targetCourseId, item.lessonId(), transcript);
+                    // Count only subtitles that actually reached disk; this runs on a pooled thread.
+                    library.updateSubtitles(targetCourseId, item.lessonId(), transcript)
+                            .thenCompose(CourseLibraryCore.Accepted::durable)
+                            .get(30, java.util.concurrent.TimeUnit.SECONDS);
                     imported++;
-                } catch (IOException | IllegalArgumentException | IllegalStateException ignored) {
-                    // Skip unreadable individual subtitle files without blocking course import.
+                } catch (IOException | RuntimeException | java.util.concurrent.ExecutionException
+                         | java.util.concurrent.TimeoutException ignored) {
+                    // Skip unreadable or unsaved individual subtitle files without blocking course import.
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
                 }
             }
             int count = imported;
