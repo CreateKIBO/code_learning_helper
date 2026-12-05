@@ -41,7 +41,6 @@ import com.intellij.openapi.ui.InputValidator;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
@@ -96,7 +95,8 @@ import java.util.regex.Pattern;
  * tab or closing the project does not stop the video. All methods run on the EDT.
  */
 final class CourseToolWindowPanel extends JPanel implements Disposable {
-    private static final Pattern TIMECODE = Pattern.compile("(?m)^课程依据  \\[(\\d{2,5}):([0-5]\\d)]([^\\r\\n]*)");
+    /** A cited course source that starts with a timestamp; the timestamp itself is parsed by {@link com.codementor.player.Timestamps}. */
+    private static final Pattern TIMECODE = Pattern.compile("(?m)^课程依据  (\\[[0-9:]{3,9}])([^\\r\\n]*)");
     private static final com.google.gson.Gson PRETTY_GSON =
             new com.google.gson.GsonBuilder().setPrettyPrinting().create();
     private static final int MAX_QUESTION_DRAFTS = 30;
@@ -125,6 +125,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JBTextArea assessment = readOnlyText();
     private final JBTextArea subtitlesView = readOnlyText();
     private final JBTextArea notesEditor = new JBTextArea();
+    private final JBScrollPane notesScroll = new JBScrollPane(notesEditor);
     private final JBLabel notesStatus = new JBLabel(" ");
     private final JButton versionsButton = button("其他版本", this::showVersions);
     private final UndoManager notesUndo = new UndoManager();
@@ -174,6 +175,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private long notesRevision;
     private volatile boolean disposed;
     private String operation;
+    private String operationMessage;
     private CancellableRequest pending;
 
     CourseToolWindowPanel(Project project) {
@@ -380,7 +382,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         notesStatus.setForeground(JBColor.GRAY);
         notesStatus.setFont(JBUI.Fonts.smallFont());
         JPanel panel = new JPanel(new BorderLayout(0, 4));
-        panel.add(new JBScrollPane(notesEditor), BorderLayout.CENTER);
+        panel.add(notesScroll, BorderLayout.CENTER);
         JPanel footer = new JPanel(new BorderLayout(4, 0));
         footer.setBorder(JBUI.Borders.empty(0, 2));
         footer.add(notesStatus, BorderLayout.CENTER);
@@ -590,7 +592,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         openPractice.setEnabled(bound);
         check.setEnabled(bound);
         selfTest.setEnabled(available && !exercise.selfTest().isBlank());
-        seek.setEnabled(available && TIMECODE.matcher(exercise.assessment()).find());
+        seek.setEnabled(available && !evidenceClips(exercise.assessment()).isEmpty());
         cancel.setEnabled(!idle);
         cancel.setVisible(!idle);
     }
@@ -626,8 +628,30 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private void onContentChanged(LessonContent.Snapshot snapshot) {
         if (disposed || !snapshot.courseId().equals(courseId) || !snapshot.lessonId().equals(lessonId)) return;
         content = snapshot;
-        if (!notesDirty && !notesEditor.getText().equals(snapshot.notes())) showNotes(snapshot.notes(), true);
+        if (!notesDirty && !notesEditor.getText().equals(snapshot.notes())) syncNotesFromElsewhere(snapshot.notes());
         refresh();
+    }
+
+    /**
+     * Another editor (usually the floating player's notes pane, autosaving while the learner types there)
+     * changed the shared notes. Keep the caret and scroll position here instead of jumping to the top on
+     * every autosave. Undo history is dropped because its offsets refer to the replaced text.
+     */
+    private void syncNotesFromElsewhere(String text) {
+        int caret = notesEditor.getCaretPosition();
+        java.awt.Point view = notesScroll.getViewport().getViewPosition();
+        applyingNotes = true;
+        try {
+            notesAutosave.stop();
+            notesEditor.setText(text);
+            notesEditor.setCaretPosition(Math.min(caret, notesEditor.getDocument().getLength()));
+            notesUndo.discardAllEdits();
+            notesDirty = false;
+            notesStatus.setText("已同步浮动播放器中的修改");
+        } finally {
+            applyingNotes = false;
+        }
+        notesScroll.getViewport().setViewPosition(view);
     }
 
     private void playerChanged(CoursePlayerService.State state) {
@@ -739,14 +763,21 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private void refreshLocalCourse() {
         if (course == null || course.sourceRoot().isBlank()) return;
-        Path root = Path.of(course.sourceRoot());
-        if (!Files.isDirectory(root)) {
-            setStatus("原课程文件夹不存在或已移动：" + course.sourceRoot());
-            return;
-        }
+        String sourceRoot = course.sourceRoot();
+        CourseView before = course;
         String currentTitle = course.title();
         boolean recursive = course.recursive();
-        runIo("正在刷新本地课程文件夹…", () -> LocalCourseSource.scan(List.of(root), recursive), scan -> {
+        // The folder may live on a slow or disconnected drive: check it on the I/O thread, not the EDT.
+        runIo("正在刷新本地课程文件夹…", () -> {
+            Path root;
+            try {
+                root = Path.of(sourceRoot);
+            } catch (java.nio.file.InvalidPathException invalid) {
+                throw new IOException("原课程文件夹路径无效：" + sourceRoot);
+            }
+            if (!Files.isDirectory(root)) throw new IOException("原课程文件夹不存在或已移动：" + sourceRoot);
+            return LocalCourseSource.scan(List.of(root), recursive);
+        }, scan -> {
             CourseView refreshed;
             try {
                 refreshed = library.importCourse(LocalCourseSource.buildCourse(
@@ -756,33 +787,59 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 return;
             }
             rebuildCourses(refreshed.id());
-            importDiscoveredSubtitles(refreshed.id(), scan.lessons(),
+            importDiscoveredSubtitles(refreshed.id(), LocalCourseSource.subtitlesToImportOnRefresh(before, scan.lessons()),
                     "已刷新 " + refreshed.lessons().size() + " 集本地课程");
         });
     }
 
-    private void importDiscoveredSubtitles(String targetCourseId, List<LocalCourseSource.ScannedLesson> lessonsToScan,
-                                           String baseMessage) {
+    /**
+     * Imports sibling subtitle files in the background. The status says so right away (the folder scan is
+     * already finished), and a lesson that is playing locally reloads so its new subtitle track appears,
+     * just like after importing a subtitle by hand.
+     */
+    java.util.concurrent.Future<?> importDiscoveredSubtitles(String targetCourseId,
+                                                            List<LocalCourseSource.ScannedLesson> lessonsToScan,
+                                                            String baseMessage) {
         List<LocalCourseSource.ScannedLesson> withSubs = lessonsToScan.stream()
                 .filter(item -> item.subtitlePath() != null).toList();
         if (withSubs.isEmpty()) {
             setStatus(baseMessage + "，所有项目都能看到。");
-            return;
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
         }
-        AppExecutorUtil.getAppExecutorService().submit(() -> {
-            int imported = 0;
+        setStatus(baseMessage + "，正在导入 " + withSubs.size() + " 个字幕…");
+        return AppExecutorUtil.getAppExecutorService().submit(() -> {
+            List<String> imported = new ArrayList<>();
             for (LocalCourseSource.ScannedLesson item : withSubs) {
                 try {
                     String transcript = LocalSubtitleParser.toTranscript(item.subtitlePath());
-                    library.updateSubtitles(targetCourseId, item.lessonId(), transcript);
-                    imported++;
-                } catch (IOException | IllegalArgumentException | IllegalStateException ignored) {
-                    // Skip unreadable individual subtitle files without blocking course import.
+                    // Count only subtitles that actually reached disk; this runs on a pooled thread.
+                    library.updateSubtitles(targetCourseId, item.lessonId(), transcript)
+                            .thenCompose(CourseLibraryCore.Accepted::durable)
+                            .get(30, java.util.concurrent.TimeUnit.SECONDS);
+                    imported.add(item.lessonId());
+                } catch (IOException | RuntimeException | java.util.concurrent.ExecutionException
+                         | java.util.concurrent.TimeoutException ignored) {
+                    // Skip unreadable or unsaved individual subtitle files without blocking course import.
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    break;
                 }
             }
-            int count = imported;
-            later(() -> setStatus(baseMessage + (count > 0 ? "，自动导入 " + count + " 个字幕。" : "，所有项目都能看到。")));
+            int count = imported.size();
+            later(() -> {
+                for (String lessonKey : imported) player.reloadLocalIfPlaying(targetCourseId, lessonKey);
+                setStatus(baseMessage + (count > 0 ? "，自动导入 " + count + " 个字幕。" : "，所有项目都能看到。"));
+            });
         });
+    }
+
+    /** The "记时间点…" item of the lesson menu; popup menus cannot be opened in headless tests. */
+    void rememberPositionForTests() {
+        rememberPosition();
+    }
+
+    String statusTextForTests() {
+        return status.getText();
     }
 
     private static boolean isSupportedLocalVideo(VirtualFile file) {
@@ -885,7 +942,17 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         JPanel body = new JPanel(new BorderLayout(0, 6));
         body.add(fields, BorderLayout.NORTH);
         body.add(new JBScrollPane(links), BorderLayout.CENTER);
-        if (!showDialog("手动导入目录", "保存课程", body)) return;
+        // Validated inside the dialog: a mistake keeps it open with everything the learner pasted.
+        if (!showDialog("手动导入目录", "保存课程", body, () -> {
+            ManualCourseProblem problem = manualCourseProblem(title.getText(), partCount.getText(), links.getText());
+            if (problem == null) return null;
+            JComponent field = switch (problem.field()) {
+                case TITLE -> title;
+                case PART_COUNT -> partCount;
+                case LINKS -> links;
+            };
+            return new com.intellij.openapi.ui.ValidationInfo(problem.message(), field);
+        })) return;
         try {
             int count = partCount.getText().isBlank() ? 0 : Integer.parseInt(partCount.getText().strip());
             CourseView saved = library.importCourse(BilibiliCourseSource.manualCourse(title.getText(), links.getText(), count));
@@ -897,6 +964,55 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         } catch (IllegalArgumentException | IllegalStateException error) {
             setStatus(error.getMessage());
         }
+    }
+
+    enum ManualField { TITLE, PART_COUNT, LINKS }
+
+    record ManualCourseProblem(ManualField field, String message) {}
+
+    /** What is wrong with the manual catalogue form, or null; parses exactly like saving does (no network). */
+    static @Nullable ManualCourseProblem manualCourseProblem(String title, String partCount, String links) {
+        String cleanTitle = title == null ? "" : title.strip();
+        if (cleanTitle.isEmpty() || cleanTitle.length() > 150) {
+            return new ManualCourseProblem(ManualField.TITLE, "请输入 1 至 150 字的课程名称。");
+        }
+        int count;
+        try {
+            count = partCount == null || partCount.isBlank() ? 0 : Integer.parseInt(partCount.strip());
+        } catch (NumberFormatException invalid) {
+            return new ManualCourseProblem(ManualField.PART_COUNT, "分 P 总数请填写整数，或留空。");
+        }
+        if (count < 0) return new ManualCourseProblem(ManualField.PART_COUNT, "分 P 总数不能是负数。");
+        String text = links == null ? "" : links;
+        // Point at the first bad line instead of a generic (or English URI parser) message.
+        List<String> lines = text.lines().toList();
+        for (int i = 0; i < lines.size(); i++) {
+            String line = lines.get(i).strip();
+            if (line.isEmpty()) continue;
+            try {
+                BilibiliCourseSource.manualCourse(cleanTitle, line, 0);
+            } catch (IllegalArgumentException invalid) {
+                String reason = invalid.getMessage() == null || invalid.getMessage().isBlank()
+                        || invalid.getCause() instanceof java.net.URISyntaxException
+                        ? "不是有效的网址" : invalid.getMessage();
+                return new ManualCourseProblem(ManualField.LINKS, "第 " + (i + 1) + " 行：" + reason);
+            }
+        }
+        try {
+            BilibiliCourseSource.manualCourse(cleanTitle, text, count);
+            return null;
+        } catch (IllegalArgumentException invalid) {
+            String message = invalid.getMessage() == null ? "课节链接无法识别。" : invalid.getMessage();
+            return new ManualCourseProblem(message.contains("分 P 总数") ? ManualField.PART_COUNT : ManualField.LINKS, message);
+        }
+    }
+
+    /** What is wrong with a self-test answer, or null. */
+    static @Nullable String selfTestAnswerProblem(String answer) {
+        String text = answer == null ? "" : answer.strip();
+        if (text.isEmpty()) return "请先写下你的回答。";
+        if (text.length() > 2_000) return "回答最多 2000 字，当前 " + text.length() + " 字，请精简后再提交。";
+        return null;
     }
 
     // ------------------------------------------------------------------ playback
@@ -952,8 +1068,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 });
         if (value == null) return;
         try {
-            library.recordResume(id, lessonKey, positionSeconds(value));
-            setStatus("已保存播放位置。");
+            int seconds = positionSeconds(value);
+            library.recordResume(id, lessonKey, seconds);
+            // If this lesson is playing, move the player too; its own saves would overwrite the position.
+            setStatus(player.seekPlayingLesson(id, lessonKey, seconds)
+                    ? "已保存播放位置，播放器已跳到 " + formatPosition(seconds) + "。" : "已保存播放位置。");
         } catch (IllegalStateException removed) {
             setStatus(removed.getMessage());
         }
@@ -1064,7 +1183,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 JBTextArea text = readOnlyText();
                 text.setText(version.text());
                 JBScrollPane scroll = new JBScrollPane(text);
-                scroll.setPreferredSize(new Dimension(560, 360));
+                scroll.setPreferredSize(JBUI.size(560, 360));
                 showDialog(kind + "版本：" + version.origin(), "关闭", scroll);
             });
             item.add("设为当前（当前内容保留为其他版本）").addActionListener(event -> {
@@ -1118,6 +1237,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             subtitlePath = chosen.toNioPath().toAbsolutePath().normalize();
         } catch (UnsupportedOperationException invalid) {
             setStatus("所选字幕不是本地文件。");
+            return;
+        }
+        // Native choosers (Windows/macOS, IDEA 2024.3+) ignore withFileFilter, so check the choice itself.
+        if (!LocalSubtitleParser.isSubtitleFile(subtitlePath)) {
+            setStatus("请选择 .srt 或 .vtt 字幕文件。");
             return;
         }
         runIo("正在解析本地字幕…", () -> LocalSubtitleParser.toTranscript(subtitlePath), imported ->
@@ -1187,12 +1311,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         prompt.setText(exercise.selfTest());
         body.add(new JBScrollPane(prompt), BorderLayout.NORTH);
         body.add(new JBScrollPane(answer), BorderLayout.CENTER);
-        if (!showDialog("本集自测", "提交回答", body)) return;
+        if (!showDialog("本集自测", "提交回答", body, () -> {
+            String problem = selfTestAnswerProblem(answer.getText());
+            return problem == null ? null : new com.intellij.openapi.ui.ValidationInfo(problem, answer);
+        })) return;
         String text = answer.getText().strip();
-        if (text.isBlank() || text.length() > 2_000) {
-            setStatus("请输入 1 至 2000 字的自测回答。");
-            return;
-        }
         withLatestNotes(() -> requestTutor(Task.SELF_TEST, null, text, id, lessonKey));
     }
 
@@ -1246,7 +1369,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
         boolean first = !consent.hasConsentFor(config);
         if (first || settings.isPreviewEveryManualRequest()) {
-            if (!preview(config, request.data(), first)) return;
+            if (!previewConfirmer.confirm(config, request.data(), first)) {
+                // The previous step left a "正在…" status; say plainly that nothing was sent.
+                setStatus("已取消发送，本次内容没有离开本机。");
+                return;
+            }
             if (first) consent.grant(config);
         }
         OutboundRequestGuard guard = OutboundRequestGuard.getInstance(project);
@@ -1352,6 +1479,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private String begin(String message) {
         operation = UUID.randomUUID().toString();
+        operationMessage = message;
         setStatus(message);
         updateActions();
         return operation;
@@ -1361,6 +1489,10 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         if (disposed || !id.equals(operation)) return;
         operation = null;
         pending = null;
+        // A finished step must not keep saying "正在…": clear its own message unless something replaced it.
+        // The action may set a new status or begin the next step.
+        if (operationMessage != null && operationMessage.equals(status.getText())) setStatus("");
+        operationMessage = null;
         updateActions();
         action.run();
     }
@@ -1402,8 +1534,15 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
     }
 
+    /**
+     * Completion callbacks of background work. Same non-modal semantics as the tool window queue, but through
+     * the application queue with an expiry condition, so results never touch a disposed panel or project
+     * (the headless tool window manager used in tests silently dropped them).
+     */
     private void later(Runnable action) {
-        if (!disposed && !project.isDisposed()) ToolWindowManager.getInstance(project).invokeLater(action);
+        if (disposed || project.isDisposed()) return;
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(action, ModalityState.NON_MODAL,
+                ignored -> disposed || project.isDisposed());
     }
 
     private void reportError(Throwable error) {
@@ -1418,6 +1557,16 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         status.setToolTipText(message);
     }
 
+    interface PreviewConfirmer {
+        boolean confirm(ModelRequestConfig config, String data, boolean first);
+    }
+
+    private PreviewConfirmer previewConfirmer = this::preview;
+
+    void setPreviewConfirmerForTests(PreviewConfirmer confirmer) {
+        previewConfirmer = confirmer;
+    }
+
     private boolean preview(ModelRequestConfig config, String data, boolean first) {
         JBTextArea text = readOnlyText();
         // Display the same masked data passed to the model.
@@ -1425,21 +1574,40 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         JPanel body = new JPanel(new BorderLayout(0, 6));
         body.add(new JBLabel("模型地址  " + config.endpoint()), BorderLayout.NORTH);
         body.add(new JBScrollPane(text), BorderLayout.CENTER);
-        body.setPreferredSize(new Dimension(680, 420));
+        body.setPreferredSize(JBUI.size(680, 420));
         return showDialog("跟课内容发送预览", first ? "发送并记住此地址" : "本次发送", body);
     }
 
     private boolean showDialog(String title, String action, JComponent component) {
-        return new DialogWrapper(project, true) {
-            {
-                setTitle(title);
-                setOKButtonText(action);
-                setCancelButtonText("取消");
-                init();
-            }
+        return showDialog(title, action, component, () -> null);
+    }
 
-            @Override protected JComponent createCenterPanel() { return component; }
-        }.showAndGet();
+    /** OK runs {@code validator} first; a problem keeps the dialog open and marks the field. */
+    private boolean showDialog(String title, String action, JComponent component,
+                               java.util.function.Supplier<com.intellij.openapi.ui.ValidationInfo> validator) {
+        return new FormDialog(project, title, action, component, validator).showAndGet();
+    }
+
+    static final class FormDialog extends DialogWrapper {
+        private final JComponent component;
+        private final java.util.function.Supplier<com.intellij.openapi.ui.ValidationInfo> validator;
+
+        FormDialog(Project project, String title, String action, JComponent component,
+                   java.util.function.Supplier<com.intellij.openapi.ui.ValidationInfo> validator) {
+            super(project, true);
+            this.component = component;
+            this.validator = validator;
+            setTitle(title);
+            setOKButtonText(action);
+            setCancelButtonText("取消");
+            init();
+        }
+
+        @Override protected JComponent createCenterPanel() { return component; }
+
+        @Override protected @Nullable com.intellij.openapi.ui.ValidationInfo doValidate() { return validator.get(); }
+
+        @Nullable com.intellij.openapi.ui.ValidationInfo validateForTests() { return doValidate(); }
     }
 
     static int positionSeconds(String input) {
@@ -1464,8 +1632,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         var clips = new LinkedHashMap<Integer, EvidenceClip>();
         var matcher = TIMECODE.matcher(report);
         while (matcher.find()) {
-            int seconds = Integer.parseInt(matcher.group(1)) * 60 + Integer.parseInt(matcher.group(2));
-            clips.putIfAbsent(seconds, new EvidenceClip(seconds, matcher.group(3).strip()));
+            // Same rules as notes: [mm:ss] for subtitles, [h:mm:ss] past an hour, [5:30] typed by hand.
+            var parsed = com.codementor.player.Timestamps.find(matcher.group(1));
+            if (parsed.size() != 1 || parsed.get(0).end() != matcher.group(1).length()) continue;
+            int seconds = parsed.get(0).seconds();
+            clips.putIfAbsent(seconds, new EvidenceClip(seconds, matcher.group(2).strip()));
         }
         return List.copyOf(clips.values());
     }

@@ -85,10 +85,16 @@ public final class CourseLibraryCore {
     private Catalog catalog = new Catalog();
     private long sequence;
     private long latestCatalogSequence;
+    /** Set when the last catalogue write failed; {@link #flush} writes it again. */
+    private boolean catalogUnsaved;
     private long removals;
 
     public CourseLibraryCore(Path root, Executor io, Executor notifier, LongSupplier clock, Consumer<Throwable> errors) {
-        this.store = new CourseStore(root);
+        this(new CourseStore(root), io, notifier, clock, errors);
+    }
+
+    CourseLibraryCore(CourseStore store, Executor io, Executor notifier, LongSupplier clock, Consumer<Throwable> errors) {
+        this.store = store;
         this.io = io;
         this.notifier = notifier;
         this.clock = clock;
@@ -154,10 +160,65 @@ public final class CourseLibraryCore {
     }
 
     /** Completes after every write accepted before this call has finished. */
+    /**
+     * Completes after every write accepted before this call has finished. Writes that failed earlier (for
+     * example a file briefly locked on Windows) are attempted once more first, so the shutdown flush does
+     * not leave accepted notes, conversations or progress only in memory.
+     */
     public CompletableFuture<Void> flush() {
         CompletableFuture<Void> done = new CompletableFuture<>();
-        io.execute(() -> done.complete(null));
+        io.execute(() -> {
+            try {
+                rewriteUnsaved();
+            } catch (Throwable error) {
+                errors.accept(error);
+            }
+            done.complete(null);
+        });
         return done;
+    }
+
+    /** Storage thread only. Rewrites content still marked unsaved and a catalogue whose last write failed. */
+    private void rewriteUnsaved() {
+        record Pending(LessonContent content, long revision, Map<Path, String> files, long seq) {}
+        List<Pending> pending = new ArrayList<>();
+        String catalogJson = null;
+        long catalogSeq = 0;
+        synchronized (lock) {
+            for (var entry : contents.entrySet()) {
+                LessonContent content = entry.getValue();
+                if (content.unsaved.isEmpty()) continue;
+                String[] ids = entry.getKey().split("\u0000", 2);
+                if (ids.length != 2 || find(ids[0]) == null) continue;
+                pending.add(new Pending(content, content.revision,
+                        contentFiles(ids[0], ids[1], content, content.unsaved), ++sequence));
+            }
+            if (catalogUnsaved) {
+                catalogJson = GSON.toJson(catalog);
+                catalogSeq = ++sequence;
+                latestCatalogSequence = catalogSeq;
+            }
+        }
+        for (Pending item : pending) {
+            try {
+                for (var file : item.files().entrySet()) store.write(file.getKey(), file.getValue(), item.seq());
+                synchronized (lock) {
+                    if (item.content().revision == item.revision()) item.content().unsaved.clear();
+                }
+            } catch (Throwable error) {
+                errors.accept(error);
+            }
+        }
+        if (catalogJson != null) {
+            try {
+                store.write(store.catalog(), catalogJson, catalogSeq);
+                synchronized (lock) {
+                    if (catalogSeq == latestCatalogSequence) catalogUnsaved = false;
+                }
+            } catch (Throwable error) {
+                errors.accept(error);
+            }
+        }
     }
 
     // ------------------------------------------------------------------ catalogue reads
@@ -280,7 +341,10 @@ public final class CourseLibraryCore {
                 if (!lesson.title.isBlank()) previous.title = lesson.title;
                 if (lesson.cid > 0) previous.cid = lesson.cid;
                 if (!lesson.localPath.isBlank()) previous.localPath = lesson.localPath;
-                if (!lesson.subtitlePath.isBlank()) previous.subtitlePath = lesson.subtitlePath;
+                // A subtitle the learner picked explicitly wins over the sibling file a rescan finds.
+                if (previous.subtitlePath.isBlank() && !lesson.subtitlePath.isBlank()) {
+                    previous.subtitlePath = lesson.subtitlePath;
+                }
                 merged.add(previous);
             }
         }
@@ -448,7 +512,13 @@ public final class CourseLibraryCore {
         }
         try {
             store.write(store.catalog(), json, writeSeq);
+            synchronized (lock) {
+                if (writeSeq == latestCatalogSequence) catalogUnsaved = false;
+            }
         } catch (Throwable error) {
+            synchronized (lock) {
+                catalogUnsaved = true;
+            }
             errors.accept(error);
         }
     }

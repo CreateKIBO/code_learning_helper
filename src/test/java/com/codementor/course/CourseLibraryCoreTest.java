@@ -42,8 +42,10 @@ class CourseLibraryCoreTest {
     private final AtomicLong clock = new AtomicLong(1_000);
 
     @AfterEach
-    void stop() {
-        executors.forEach(ExecutorService::shutdownNow);
+    void stop() throws InterruptedException {
+        // Let queued writes finish before @TempDir is deleted; interrupting them races the cleanup.
+        executors.forEach(ExecutorService::shutdown);
+        for (ExecutorService executor : executors) assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
     }
 
     CourseLibraryCore open() throws Exception {
@@ -52,6 +54,78 @@ class CourseLibraryCoreTest {
         CourseLibraryCore core = new CourseLibraryCore(root, io, Runnable::run, clock::incrementAndGet, errors::add);
         core.load().get(5, TimeUnit.SECONDS);
         return core;
+    }
+
+    /** A replace that fails while {@code locked} is positive, like a file held open by a Windows scanner. */
+    private static CourseStore.Mover lockedFor(java.util.concurrent.atomic.AtomicInteger locked) {
+        return (source, target) -> {
+            if (locked.getAndDecrement() > 0) {
+                throw new java.nio.file.AccessDeniedException(target.toString(), null, "being used by another process");
+            }
+            Files.move(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        };
+    }
+
+    @Test
+    void briefFileLocksAreRetriedAndPersistentOnesLeaveNoTempFile() throws Exception {
+        var locked = new java.util.concurrent.atomic.AtomicInteger(CourseStore.REPLACE_ATTEMPTS - 1);
+        List<Long> sleeps = new ArrayList<>();
+        CourseStore store = new CourseStore(root, lockedFor(locked), sleeps::add);
+        Path file = root.resolve("x.txt");
+        assertTrue(store.write(file, "saved", 1));
+        assertEquals("saved", Files.readString(file));
+        assertEquals(List.of(25L, 50L, 100L, 200L), sleeps, "short backoff between attempts");
+
+        locked.set(Integer.MAX_VALUE);
+        assertThrows(java.nio.file.AccessDeniedException.class, () -> store.write(file, "lost", 2));
+        assertEquals("saved", Files.readString(file), "the previous version is untouched");
+        try (Stream<Path> files = Files.list(root)) {
+            assertEquals(List.of("x.txt"), files.map(path -> path.getFileName().toString()).toList(), "no temp file left");
+        }
+        Path missing = root.resolve("missing-dir");
+        CourseStore plain = new CourseStore(missing, (source, target) -> {
+            throw new java.nio.file.NoSuchFileException(target.toString());
+        }, millis -> { throw new AssertionError("a missing file is not retried"); });
+        assertThrows(java.nio.file.NoSuchFileException.class, () -> plain.write(missing.resolve("y.txt"), "y", 1));
+    }
+
+    @Test
+    void flushRewritesNotesAndCatalogueWhoseWriteFailed() throws Exception {
+        var locked = new java.util.concurrent.atomic.AtomicInteger(0);
+        ExecutorService io = Executors.newSingleThreadExecutor();
+        executors.add(io);
+        CourseLibraryCore core = new CourseLibraryCore(new CourseStore(root, lockedFor(locked), millis -> {}),
+                io, Runnable::run, clock::incrementAndGet, errors::add);
+        core.load().get(5, TimeUnit.SECONDS);
+        core.importCourse(parts(VIDEO, "Java", 1));
+        String lesson = VIDEO + ":1";
+        core.content(VIDEO, lesson).get(5, TimeUnit.SECONDS);
+        core.flush().get(5, TimeUnit.SECONDS);
+
+        // Every write hits a locked file until the lock is released.
+        locked.set(Integer.MAX_VALUE);
+        var accepted = core.updateNotes(VIDEO, lesson, "锁住时写的笔记").get(5, TimeUnit.SECONDS);
+        assertThrows(ExecutionException.class, () -> accepted.durable().get(5, TimeUnit.SECONDS));
+        core.recordResume(VIDEO, lesson, 300);
+        core.flush().get(5, TimeUnit.SECONDS);
+        assertFalse(errors.isEmpty());
+        assertFalse(Files.readString(root.resolve("catalog.json")).contains("\"seconds\": 300"), "catalogue still old");
+        Path notes = root.resolve(CourseIds.courseKey(VIDEO)).resolve(CourseIds.lessonKey(lesson)).resolve("notes.md");
+        assertFalse(Files.exists(notes), "nothing reached disk while locked");
+
+        // The lock is gone by the time the IDE shuts down and flushes.
+        locked.set(0);
+        core.flush().get(5, TimeUnit.SECONDS);
+        assertEquals("锁住时写的笔记", Files.readString(notes));
+        CourseLibraryCore reopened = open();
+        assertEquals(300, reopened.course(VIDEO).lesson(lesson).seconds(), "the catalogue was written again");
+        assertEquals("锁住时写的笔记", reopened.content(VIDEO, lesson).get(5, TimeUnit.SECONDS).notes());
+
+        // Nothing is rewritten once everything is saved.
+        locked.set(Integer.MAX_VALUE);
+        int before = errors.size();
+        core.flush().get(5, TimeUnit.SECONDS);
+        assertEquals(before, errors.size());
     }
 
     static Course course(String id, String title, String... lessonVideos) {

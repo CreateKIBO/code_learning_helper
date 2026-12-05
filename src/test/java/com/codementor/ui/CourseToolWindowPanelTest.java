@@ -123,6 +123,237 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         }
     }
 
+    public void testRefreshingWhilePlayingReloadsTheLessonThatGainedASubtitle() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("codementor-refresh");
+        java.nio.file.Files.write(dir.resolve("01-IOC.mp4"), new byte[]{1});
+        java.nio.file.Files.write(dir.resolve("02-AOP.mp4"), new byte[]{2});
+        var media = new com.codementor.player.LocalMediaServer();
+        PlayerTestSupport.useInlineLocalMedia(player, media);
+        var scan1 = com.codementor.course.LocalCourseSource.scan(List.of(dir), true);
+        var local = library.importCourse(com.codementor.course.LocalCourseSource.buildCourse(
+                "Spring", scan1.sourceRoot(), true, scan1.lessons()));
+        String ioc = local.lessons().get(0).id();
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            player.continueLearning(getProject(), local.id(), ioc);
+            settle();
+            assertEquals(List.of(ioc + "@0:load"), PlayerTestSupport.openedLessons(host));
+
+            // A subtitle appears next to the playing video; the learner refreshes the folder.
+            java.nio.file.Files.writeString(dir.resolve("01-IOC.srt"), "1\n00:00:01,000 --> 00:00:02,000\n控制反转\n");
+            var before = library.course(local.id());
+            var scan2 = com.codementor.course.LocalCourseSource.scan(List.of(dir), true);
+            library.importCourse(com.codementor.course.LocalCourseSource.buildCourse(
+                    "Spring", scan2.sourceRoot(), true, scan2.lessons()));
+            var running = panel.importDiscoveredSubtitles(local.id(),
+                    com.codementor.course.LocalCourseSource.subtitlesToImportOnRefresh(before, scan2.lessons()), "已刷新 2 集本地课程");
+            assertEquals("feedback while the import runs", "已刷新 2 集本地课程，正在导入 1 个字幕…", panel.statusTextForTests());
+            running.get(10, TimeUnit.SECONDS);
+            settle();
+
+            assertEquals("已刷新 2 集本地课程，自动导入 1 个字幕。", panel.statusTextForTests());
+            List<String> opened = PlayerTestSupport.openedLessons(host);
+            assertEquals("the playing lesson reloads once with its new subtitle track", 2, opened.size());
+            assertEquals(ioc + "@0:load", opened.get(1));
+            assertTrue(library.content(local.id(), ioc).get(5, TimeUnit.SECONDS).subtitles().contains("控制反转"));
+        } finally {
+            panel.dispose();
+            library.remove(local.id());
+            library.flush().get(10, TimeUnit.SECONDS);
+            media.dispose();
+        }
+    }
+
+    public void testManualCatalogueMistakesPointAtTheFieldAndLine() {
+        String good = "https://www.bilibili.com/video/" + VIDEO + "/?p=2";
+        assertNull(CourseToolWindowPanel.manualCourseProblem("Java", "", good));
+        assertNull(CourseToolWindowPanel.manualCourseProblem("Java", " 3 ", good));
+
+        var title = CourseToolWindowPanel.manualCourseProblem("  ", "", good);
+        assertEquals(CourseToolWindowPanel.ManualField.TITLE, title.field());
+
+        var count = CourseToolWindowPanel.manualCourseProblem("Java", "三", good);
+        assertEquals(CourseToolWindowPanel.ManualField.PART_COUNT, count.field());
+        assertEquals(CourseToolWindowPanel.ManualField.PART_COUNT,
+                CourseToolWindowPanel.manualCourseProblem("Java", "-1", good).field());
+        var tooFew = CourseToolWindowPanel.manualCourseProblem("Java", "1", good);
+        assertEquals("p=2 needs at least two parts", CourseToolWindowPanel.ManualField.PART_COUNT, tooFew.field());
+
+        var secondLine = CourseToolWindowPanel.manualCourseProblem("Java", "",
+                good + "\n\nhttps://www.youtube.com/watch?v=x");
+        assertEquals(CourseToolWindowPanel.ManualField.LINKS, secondLine.field());
+        assertTrue(secondLine.message(), secondLine.message().startsWith("第 3 行："));
+        var malformed = CourseToolWindowPanel.manualCourseProblem("Java", "", "https://www.bilibili.com/video/BV 1");
+        assertEquals("第 1 行：不是有效的网址", malformed.message());
+        var expandTwo = CourseToolWindowPanel.manualCourseProblem("Java", "3", good + "\n" + good.replace("p=2", "p=3"));
+        assertEquals(CourseToolWindowPanel.ManualField.LINKS, expandTwo.field());
+        assertEquals(CourseToolWindowPanel.ManualField.LINKS,
+                CourseToolWindowPanel.manualCourseProblem("Java", "", "   ").field());
+    }
+
+    public void testFormDialogsValidateBeforeClosingSoInputIsKept() throws Throwable {
+        assertNull(CourseToolWindowPanel.selfTestAnswerProblem("下标从 0 开始，所以最后一个是 length - 1"));
+        assertNotNull(CourseToolWindowPanel.selfTestAnswerProblem("   "));
+        assertTrue(CourseToolWindowPanel.selfTestAnswerProblem("答".repeat(2_001)).contains("2001"));
+
+        com.intellij.testFramework.EdtTestUtil.runInEdtAndWait(() -> {
+            JTextArea answer = new JTextArea("   ");
+            var dialog = new CourseToolWindowPanel.FormDialog(getProject(), "本集自测", "提交回答", new javax.swing.JPanel(),
+                    () -> {
+                        String problem = CourseToolWindowPanel.selfTestAnswerProblem(answer.getText());
+                        return problem == null ? null : new com.intellij.openapi.ui.ValidationInfo(problem, answer);
+                    });
+            try {
+                var info = dialog.validateForTests();
+                assertNotNull("a blank answer keeps the dialog open", info);
+                assertSame(answer, info.component);
+                answer.setText("先判断数组是否为空");
+                assertNull(dialog.validateForTests());
+            } finally {
+                com.intellij.openapi.util.Disposer.dispose(dialog.getDisposable());
+            }
+        });
+    }
+
+    public void testNotesSavedElsewhereKeepTheCaretInsteadOfJumpingToTheTop() throws Exception {
+        String lesson = VIDEO + ":2";
+        library.updateNotes(courseId, lesson, "第一行\n第二行\n第三行").get(5, TimeUnit.SECONDS).durable().get(5, TimeUnit.SECONDS);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var notes = (JTextArea) named(panel, "本集笔记");
+            assertEquals("第一行\n第二行\n第三行", notes.getText());
+            notes.setCaretPosition(6);
+
+            // The floating player's notes pane autosaves while the learner types there.
+            library.updateNotes(courseId, lesson, "第一行\n第二行\n第三行\n第四行").get(5, TimeUnit.SECONDS);
+            settle();
+            assertEquals("第一行\n第二行\n第三行\n第四行", notes.getText());
+            assertEquals("the caret stays where the learner was reading", 6, notes.getCaretPosition());
+            assertTrue(labels(panel).contains("已同步浮动播放器中的修改"));
+
+            // A shorter text clamps the caret instead of failing.
+            library.updateNotes(courseId, lesson, "短").get(5, TimeUnit.SECONDS);
+            settle();
+            assertEquals(1, notes.getCaretPosition());
+
+            // Unsaved typing here is never replaced by the other editor.
+            notes.setText("这里正在输入");
+            library.updateNotes(courseId, lesson, "浮动窗口的版本").get(5, TimeUnit.SECONDS);
+            for (int i = 0; i < 3; i++) {
+                library.flush().get(5, TimeUnit.SECONDS);
+                com.intellij.util.ui.UIUtil.dispatchAllInvocationEvents();
+            }
+            assertEquals("这里正在输入", notes.getText());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    private static List<String> labels(Container root) {
+        List<String> texts = new java.util.ArrayList<>();
+        for (Component child : root.getComponents()) {
+            if (child instanceof javax.swing.JLabel label && label.getText() != null) texts.add(label.getText());
+            if (child instanceof Container container) texts.addAll(labels(container));
+        }
+        return texts;
+    }
+
+    public void testCitedClipsAcceptTheSameTimestampsAsNotes() {
+        String report = """
+                课程依据  [1:02:05] 事务回滚的条件
+                课程依据  [5:30] 手写的时间点
+                课程依据  [65:30] 字幕里的分钟数
+                课程依据  [12:05:09] 第二部分
+                课程依据  [1:60:00] 不是合法时间
+                课程依据  [00:61] 也不是
+                """;
+        assertEquals(List.of(new CourseToolWindowPanel.EvidenceClip(3_725, "事务回滚的条件"),
+                        new CourseToolWindowPanel.EvidenceClip(330, "手写的时间点"),
+                        new CourseToolWindowPanel.EvidenceClip(3_930, "字幕里的分钟数"),
+                        new CourseToolWindowPanel.EvidenceClip(43_509, "第二部分")),
+                CourseToolWindowPanel.evidenceClips(report));
+    }
+
+    public void testCancellingTheSendPreviewSaysNothingWasSent() throws Exception {
+        var consent = com.codementor.settings.CodeMentorProjectConsent.getInstance(getProject());
+        consent.revoke();
+        var panel = new CourseToolWindowPanel(getProject());
+        List<String> previewed = new java.util.ArrayList<>();
+        panel.setPreviewConfirmerForTests((config, data, first) -> {
+            previewed.add(data);
+            return false;
+        });
+        try {
+            settle();
+            var question = (JTextArea) named(panel, "向跟课导师提问");
+            question.setText("为什么循环从 0 开始？");
+            ((JButton) named(panel, "问导师")).doClick();
+            settle();
+            assertEquals("the first request is previewed", 1, previewed.size());
+            assertTrue(previewed.get(0).contains("为什么循环从 0 开始？"));
+            assertEquals("no stale \"正在…\" status after cancelling", "已取消发送，本次内容没有离开本机。",
+                    panel.statusTextForTests());
+            assertEquals("the question is kept for another try", "为什么循环从 0 开始？", question.getText());
+            assertFalse("cancelling the preview grants nothing", consent.hasConsentFor(
+                    com.codementor.model.ModelRequestConfig.capture(com.codementor.settings.CodeMentorSettings.getInstance())));
+            assertTrue("the panel is idle again", named(panel, "问导师").isEnabled());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    public void testAFinishedStepNeverLeavesItsProgressMessageBehind() throws Exception {
+        // A manual catalogue lesson without a part ID goes through "正在定位本集视频…" before playing.
+        String manualId = "season:" + UUID.randomUUID();
+        var manual = new CourseData.Course(manualId, "手动目录");
+        manual.lessons.add(new CourseData.Lesson("BVnotValid", 0, 1, "无效课节"));
+        library.importCourse(manual);
+        ProjectCourseState.getInstance(getProject()).setActiveCourseId(manualId);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            ((JButton) named(panel, "继续学习")).doClick();
+            assertEquals("正在定位本集视频…", panel.statusTextForTests());
+            for (int i = 0; i < 50 && "正在定位本集视频…".equals(panel.statusTextForTests()); i++) {
+                Thread.sleep(20);
+                settle();
+            }
+            assertFalse("the step finished; its progress message must not stay",
+                    panel.statusTextForTests().startsWith("正在"));
+            assertTrue("the panel is idle again", named(panel, "继续学习").isEnabled());
+        } finally {
+            panel.dispose();
+            library.remove(manualId);
+            library.flush().get(10, TimeUnit.SECONDS);
+            ProjectCourseState.getInstance(getProject()).setActiveCourseId(courseId);
+        }
+    }
+
+    public void testRememberPositionWhilePlayingMovesThePlayerInsteadOfBeingOverwritten() throws Exception {
+        var panel = new CourseToolWindowPanel(getProject());
+        var previous = com.intellij.openapi.ui.TestDialogManager.setTestInputDialog(message -> "10:00");
+        try {
+            settle();
+            ((JButton) named(panel, "继续学习")).doClick();
+            settle();
+            player.sample(PlayerTestSupport.lastGeneration(host), "playing", 1_500, VIDEO, 2);
+
+            panel.rememberPositionForTests();
+            settle();
+            assertEquals(List.of(600), PlayerTestSupport.seeks(host));
+            assertEquals("已保存播放位置，播放器已跳到 10:00。", panel.statusTextForTests());
+
+            player.close();
+            settle();
+            assertEquals("the typed position survives the player's own save on close", 600,
+                    library.course(courseId).lesson(VIDEO + ":2").seconds());
+        } finally {
+            com.intellij.openapi.ui.TestDialogManager.setTestInputDialog(previous);
+            panel.dispose();
+        }
+    }
+
     public void testRemovalWarningExplainsWhatIsDeleted() {
         String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
         for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {

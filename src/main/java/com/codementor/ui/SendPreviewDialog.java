@@ -14,7 +14,6 @@ import org.jetbrains.annotations.Nullable;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import java.awt.BorderLayout;
-import java.awt.Dimension;
 
 /** Scrollable, plain-text preview of the exact masked context sent to the endpoint. */
 public final class SendPreviewDialog extends DialogWrapper {
@@ -78,7 +77,7 @@ public final class SendPreviewDialog extends DialogWrapper {
         preview.setLineWrap(false);
         preview.setCaretPosition(0);
         JBScrollPane scrollPane = new JBScrollPane(preview);
-        scrollPane.setPreferredSize(new Dimension(760, 520));
+        scrollPane.setPreferredSize(JBUI.size(760, 520));
         panel.add(scrollPane, BorderLayout.CENTER);
         return panel;
     }

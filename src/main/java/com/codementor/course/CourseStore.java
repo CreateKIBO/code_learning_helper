@@ -31,11 +31,39 @@ final class CourseStore {
     static final String VERSIONS = "versions.json";
     private static final long MAX_FILE = 16L * 1024 * 1024;
 
+    /** Attempts for the final replace; Windows virus scanners and indexers briefly lock just-written files. */
+    static final int REPLACE_ATTEMPTS = 5;
+
+    /** Replaces {@code target} with {@code source}. */
+    interface Mover {
+        void move(Path source, Path target) throws IOException;
+    }
+
+    interface Sleeper {
+        void sleep(long millis) throws InterruptedException;
+    }
+
     private final Path root;
     private final Map<Path, Long> written = new HashMap<>();
+    private final Mover mover;
+    private final Sleeper sleeper;
 
     CourseStore(Path root) {
+        this(root, CourseStore::atomicReplace, Thread::sleep);
+    }
+
+    CourseStore(Path root, Mover mover, Sleeper sleeper) {
         this.root = root;
+        this.mover = mover;
+        this.sleeper = sleeper;
+    }
+
+    private static void atomicReplace(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException unsupported) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     Path root() { return root; }
@@ -72,16 +100,38 @@ final class CourseStore {
                 while (buffer.hasRemaining()) channel.write(buffer);
                 channel.force(true);
             }
-            try {
-                Files.move(temp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException unsupported) {
-                Files.move(temp, file, StandardCopyOption.REPLACE_EXISTING);
-            }
+            replaceWithRetry(temp, file);
         } finally {
             Files.deleteIfExists(temp);
         }
         written.put(file, sequence);
         return true;
+    }
+
+    /**
+     * On Windows a replace fails with {@code AccessDeniedException} (or another {@code FileSystemException})
+     * while a scanner, indexer or sync client holds the target open. Those locks last milliseconds, so retry
+     * with a short backoff on this background thread before reporting the write as failed.
+     */
+    private void replaceWithRetry(Path temp, Path file) throws IOException {
+        long delay = 25;
+        for (int attempt = 1; ; attempt++) {
+            try {
+                mover.move(temp, file);
+                return;
+            } catch (java.nio.file.NoSuchFileException missing) {
+                throw missing;
+            } catch (java.nio.file.FileSystemException locked) {
+                if (attempt >= REPLACE_ATTEMPTS) throw locked;
+                try {
+                    sleeper.sleep(delay);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw locked;
+                }
+                delay *= 2;
+            }
+        }
     }
 
     /** Moves an unreadable file aside instead of overwriting the only copy of the learner's data. */

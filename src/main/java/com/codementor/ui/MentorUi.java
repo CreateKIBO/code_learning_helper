@@ -4,6 +4,7 @@ import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTextArea;
+import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 
 import javax.swing.BorderFactory;
@@ -18,6 +19,7 @@ import javax.swing.SwingConstants;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import javax.swing.border.Border;
+import java.awt.Font;
 import java.awt.BorderLayout;
 import java.awt.Color;
 import java.awt.Component;
@@ -28,6 +30,18 @@ import java.awt.datatransfer.StringSelection;
 
 /** Shared native surfaces, smooth nested scrolling and readable text for the coach and suggestion cards. */
 final class MentorUi {
+
+    /**
+     * The IDE label font {@code delta} points larger (negative: smaller). Unlike {@code deriveFont(16f)} it
+     * follows IDE zoom, custom UI font sizes and Linux HiDPI scaling, so headings keep their proportion.
+     */
+    static Font labelFont(float delta, boolean bold) {
+        JBFont font = JBUI.Fonts.label();
+        if (delta > 0) font = font.biggerOn(delta);
+        else if (delta < 0) font = font.lessOn(-delta);
+        return bold ? font.asBold() : font;
+    }
+
     static final Color ACCENT = new JBColor(new Color(0x176B60), new Color(0x71C7B5));
     static final Color SURFACE = new JBColor(new Color(0xF2F7F5), new Color(0x293732));
     static final Color CARD_BG = new JBColor(new Color(0xFFFFFF), new Color(0x2B2D30));
