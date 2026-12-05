@@ -376,7 +376,12 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     /** Saves progress now and detaches the host; the host then flushes notes and releases native resources. */
     public void close() {
         playRequests++;
-        if (host == null) return;
+        // Messages describe the session ("正在回看…", "正在打开本地视频…"); none of them is true once it is closed.
+        message = "";
+        if (host == null) {
+            fire();
+            return;
+        }
         persist(tracker.flush(now()));
         tracker.end();
         CoursePlayerHost closing = host;
@@ -547,6 +552,8 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     public void closed(CoursePlayerHost source) {
         if (source != host) return;
         playRequests++;
+        // The external browser closes right after opening; its hint about saving progress must stay visible.
+        if (!(source instanceof ExternalBrowserHost)) message = "";
         persist(tracker.flush(now()));
         tracker.end();
         host = null;
@@ -757,8 +764,8 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         if (target == null) return;
         CourseView updated = library.course(target.courseId());
         if (updated == null) {
-            message = "课程已被移除，播放器已关闭。";
             close();
+            setMessage("课程已被移除，播放器已关闭。");
             return;
         }
         course = updated;

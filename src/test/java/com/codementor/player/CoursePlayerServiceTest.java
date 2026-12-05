@@ -338,6 +338,48 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         assertEquals("", service.state().message());
     }
 
+    public void testClosingClearsSessionMessagesButKeepsTheOnesThatExplainTheClose() throws Exception {
+        service.reviewEvidence(getProject(), VIDEO, VIDEO + ":2", 35);
+        assertEquals("正在回看课程依据，不改变续学位置。", service.state().message());
+        service.close();
+        assertFalse(service.state().open());
+        assertEquals("nothing is being reviewed after closing", "", service.state().message());
+
+        service.reviewEvidence(getProject(), VIDEO, VIDEO + ":2", 35);
+        service.closed(host);
+        assertEquals("closing the window clears it too", "", service.state().message());
+
+        // A pending local preparation dropped by closing must not leave "正在打开本地视频…" behind.
+        service.setBackgroundExecutorForTests(pending::add);
+        String courseId = localCourse(Files.write(root.resolve("05.mp4"), new byte[]{1}));
+        service.continueLearning(getProject(), courseId, null);
+        assertEquals("正在打开本地视频…", service.state().message());
+        service.close();
+        runBackground();
+        assertEquals("", service.state().message());
+
+        // The reason for an automatic close stays.
+        service.continueLearning(getProject(), VIDEO, null);
+        library.remove(VIDEO);
+        assertEquals("课程已被移除，播放器已关闭。", service.state().message());
+    }
+
+    public void testTheExternalBrowserHintSurvivesItsImmediateClose() throws Exception {
+        service.setBackgroundExecutorForTests(pending::add);
+        service.setHostFactoryForTests(engine -> new ExternalBrowserHost(service));
+        String courseId = localCourse(Files.write(root.resolve("06.mp4"), new byte[]{1}));
+        service.continueLearning(getProject(), courseId, null);
+        // Prepare the local files, then let the host open and close (its system-player task stays queued).
+        List<Runnable> prepare = List.copyOf(pending);
+        pending.clear();
+        prepare.forEach(Runnable::run);
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertFalse(service.state().open());
+        assertTrue(service.state().message(), service.state().message().contains("进度请用「记时间点」保存"));
+        pending.clear();
+    }
+
     private void flush() throws Exception {
         library.flush().get(5, TimeUnit.SECONDS);
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
