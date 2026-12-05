@@ -95,7 +95,8 @@ import java.util.regex.Pattern;
  * tab or closing the project does not stop the video. All methods run on the EDT.
  */
 final class CourseToolWindowPanel extends JPanel implements Disposable {
-    private static final Pattern TIMECODE = Pattern.compile("(?m)^课程依据  \\[(\\d{2,5}):([0-5]\\d)]([^\\r\\n]*)");
+    /** A cited course source that starts with a timestamp; the timestamp itself is parsed by {@link com.codementor.player.Timestamps}. */
+    private static final Pattern TIMECODE = Pattern.compile("(?m)^课程依据  (\\[[0-9:]{3,9}])([^\\r\\n]*)");
     private static final com.google.gson.Gson PRETTY_GSON =
             new com.google.gson.GsonBuilder().setPrettyPrinting().create();
     private static final int MAX_QUESTION_DRAFTS = 30;
@@ -590,7 +591,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         openPractice.setEnabled(bound);
         check.setEnabled(bound);
         selfTest.setEnabled(available && !exercise.selfTest().isBlank());
-        seek.setEnabled(available && TIMECODE.matcher(exercise.assessment()).find());
+        seek.setEnabled(available && !evidenceClips(exercise.assessment()).isEmpty());
         cancel.setEnabled(!idle);
         cancel.setVisible(!idle);
     }
@@ -1603,8 +1604,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         var clips = new LinkedHashMap<Integer, EvidenceClip>();
         var matcher = TIMECODE.matcher(report);
         while (matcher.find()) {
-            int seconds = Integer.parseInt(matcher.group(1)) * 60 + Integer.parseInt(matcher.group(2));
-            clips.putIfAbsent(seconds, new EvidenceClip(seconds, matcher.group(3).strip()));
+            // Same rules as notes: [mm:ss] for subtitles, [h:mm:ss] past an hour, [5:30] typed by hand.
+            var parsed = com.codementor.player.Timestamps.find(matcher.group(1));
+            if (parsed.size() != 1 || parsed.get(0).end() != matcher.group(1).length()) continue;
+            int seconds = parsed.get(0).seconds();
+            clips.putIfAbsent(seconds, new EvidenceClip(seconds, matcher.group(2).strip()));
         }
         return List.copyOf(clips.values());
     }

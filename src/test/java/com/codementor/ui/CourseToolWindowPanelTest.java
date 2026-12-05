@@ -259,6 +259,22 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         return texts;
     }
 
+    public void testCitedClipsAcceptTheSameTimestampsAsNotes() {
+        String report = """
+                课程依据  [1:02:05] 事务回滚的条件
+                课程依据  [5:30] 手写的时间点
+                课程依据  [65:30] 字幕里的分钟数
+                课程依据  [12:05:09] 第二部分
+                课程依据  [1:60:00] 不是合法时间
+                课程依据  [00:61] 也不是
+                """;
+        assertEquals(List.of(new CourseToolWindowPanel.EvidenceClip(3_725, "事务回滚的条件"),
+                        new CourseToolWindowPanel.EvidenceClip(330, "手写的时间点"),
+                        new CourseToolWindowPanel.EvidenceClip(3_930, "字幕里的分钟数"),
+                        new CourseToolWindowPanel.EvidenceClip(43_509, "第二部分")),
+                CourseToolWindowPanel.evidenceClips(report));
+    }
+
     public void testRemovalWarningExplainsWhatIsDeleted() {
         String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
         for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {
