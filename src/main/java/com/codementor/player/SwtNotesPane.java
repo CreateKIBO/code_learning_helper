@@ -382,7 +382,8 @@ final class SwtNotesPane {
         String text = notes.getText();
         long revision = editRevision;
         setStatus("保存中…");
-        edt.accept(() -> callbacks.notesEdited(course, lesson, text, revision));
+        // Direct hand-over (thread-safe): on close or IDE exit the EDT may not run queued work in time.
+        callbacks.notesEdited(course, lesson, text, revision);
     }
 
     void focusNotes() {

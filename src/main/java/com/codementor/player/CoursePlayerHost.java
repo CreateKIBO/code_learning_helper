@@ -45,6 +45,11 @@ interface CoursePlayerHost {
 
         void failed(CoursePlayerHost source, Throwable error);
 
+        /**
+         * Accepts notes text into the shared library. Unlike the other callbacks this may be called on any
+         * thread: the notes pane calls it directly from the SWT thread so text typed just before the IDE
+         * exits is saved without waiting for an EDT that is already busy shutting down.
+         */
         void notesEdited(String courseId, String lessonId, String text, long editRevision);
 
         void notesFlushed(long token);

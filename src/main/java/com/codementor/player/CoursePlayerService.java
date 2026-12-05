@@ -572,6 +572,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         fire();
     }
 
+    /** Any thread: touches only the thread-safe library and reports back through {@link #edt}. */
     @Override
     public void notesEdited(String courseId, String lessonId, String text, long editRevision) {
         library.updateNotes(courseId, lessonId, text).whenComplete((accepted, error) -> {

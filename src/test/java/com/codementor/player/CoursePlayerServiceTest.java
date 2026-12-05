@@ -292,6 +292,23 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         assertFalse(service.isOpen());
     }
 
+    public void testNotesHandedOverFromAnotherThreadAreSavedWithoutTheEdt() throws Exception {
+        service.continueLearning(getProject(), VIDEO, null);
+        String lessonId = host.requests.get(0).lessonId();
+        library.content(VIDEO, lessonId).get(5, TimeUnit.SECONDS);
+        // The SWT thread hands notes over while the EDT is busy (for example shutting the IDE down).
+        Thread swt = new Thread(() -> service.notesEdited(VIDEO, lessonId, "退出前最后一句", 7), "fake SWT");
+        swt.start();
+        swt.join(5_000);
+        library.flush().get(5, TimeUnit.SECONDS);
+        assertEquals("accepted and written without running any EDT event", "退出前最后一句",
+                Files.readString(root.resolve(com.codementor.course.CourseIds.courseKey(VIDEO))
+                        .resolve(com.codementor.course.CourseIds.lessonKey(lessonId)).resolve("notes.md")));
+        assertTrue(host.savedRevisions.isEmpty());
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+        assertEquals("the saved confirmation still arrives on the EDT", List.of(7L), host.savedRevisions);
+    }
+
     private void flush() throws Exception {
         library.flush().get(5, TimeUnit.SECONDS);
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
