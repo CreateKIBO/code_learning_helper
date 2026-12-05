@@ -67,28 +67,51 @@ public final class LocalMediaServer implements Disposable {
         return ApplicationManager.getApplication().getService(LocalMediaServer.class);
     }
 
-    /** Registers one local video (and optional subtitle) and returns its loopback player URI. */
-    public URI register(Path videoFile, @Nullable Path subtitleFile, String bridgeName, long generation,
-                        String videoId, int part, int startSeconds) throws IOException {
+    /** Files checked and normalised by {@link #prepare}; registering them needs no further disk access. */
+    public record Prepared(Path videoFile, @Nullable Path subtitleFile) {}
+
+    /**
+     * Disk and socket work for one local video: checks the files and starts the loopback server.
+     * Call it on a background thread; a removable or network drive can stall here.
+     */
+    public Prepared prepare(Path videoFile, @Nullable Path subtitleFile) throws IOException {
         if (videoFile == null || !Files.isRegularFile(videoFile)) {
             throw new IOException("本地视频文件不存在：" + videoFile);
-        }
-        if (!BilibiliPageScripts.isBridgeName(bridgeName)) {
-            throw new IllegalArgumentException("invalid bridge name");
         }
         Path cleanVideo = videoFile.toAbsolutePath().normalize();
         Path cleanSub = subtitleFile != null && Files.isRegularFile(subtitleFile)
                 ? subtitleFile.toAbsolutePath().normalize() : null;
-        String token = randomToken(16);
-        int activePort;
         synchronized (lock) {
             if (disposed) throw new IOException("本地媒体服务已关闭。");
             ensureStarted();
-            entries.put(token, new Entry(cleanVideo, cleanSub, bridgeName, generation,
+        }
+        return new Prepared(cleanVideo, cleanSub);
+    }
+
+    /** Registers prepared files under a fresh token. Only touches memory, so it is safe on the EDT. */
+    public URI register(Prepared prepared, String bridgeName, long generation,
+                        String videoId, int part, int startSeconds) throws IOException {
+        if (!BilibiliPageScripts.isBridgeName(bridgeName)) {
+            throw new IllegalArgumentException("invalid bridge name");
+        }
+        String token = randomToken(16);
+        int activePort;
+        synchronized (lock) {
+            if (disposed || server == null) throw new IOException("本地媒体服务已关闭。");
+            entries.put(token, new Entry(prepared.videoFile(), prepared.subtitleFile(), bridgeName, generation,
                     videoId, Math.max(1, part), Math.max(0, startSeconds)));
             activePort = port;
         }
         return URI.create("http://127.0.0.1:" + activePort + "/" + sessionToken + "/player/" + token);
+    }
+
+    /** Registers one local video (and optional subtitle) and returns its loopback player URI. */
+    public URI register(Path videoFile, @Nullable Path subtitleFile, String bridgeName, long generation,
+                        String videoId, int part, int startSeconds) throws IOException {
+        if (!BilibiliPageScripts.isBridgeName(bridgeName)) {
+            throw new IllegalArgumentException("invalid bridge name");
+        }
+        return register(prepare(videoFile, subtitleFile), bridgeName, generation, videoId, part, startSeconds);
     }
 
     public boolean isOwnPlayerUrl(@Nullable String location) {

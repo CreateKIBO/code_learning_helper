@@ -21,8 +21,10 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LocalCourseAndMediaTest {
@@ -120,6 +122,33 @@ class LocalCourseAndMediaTest {
 
         String rawVtt = "WEBVTT\n\nNOTE ignored comment\n\n00:12.000 --> 00:15.500\nHello VTT\n";
         assertEquals("[00:12] Hello VTT", LocalSubtitleParser.toTranscript(rawVtt));
+    }
+
+    @Test
+    void preparingChecksFilesWhileRegisteringOnlyRecordsAToken(@TempDir Path temp) throws Exception {
+        Path video = Files.write(temp.resolve("lesson.mp4"), new byte[]{1, 2, 3});
+        LocalMediaServer server = new LocalMediaServer();
+        String bridge = "__codementor_PrepareTest01";
+        try {
+            assertThrows(java.io.IOException.class, () -> server.prepare(temp.resolve("missing.mp4"), null));
+            LocalMediaServer.Prepared prepared = server.prepare(video, temp.resolve("missing.srt"));
+            assertEquals(video.toAbsolutePath().normalize(), prepared.videoFile());
+            assertNull(prepared.subtitleFile(), "a missing subtitle is dropped while preparing");
+
+            // The file disappearing after preparation does not make registration touch the disk.
+            Files.delete(video);
+            URI first = server.register(prepared, bridge, 1, CourseIds.localVideoId("lesson"), 1, 0);
+            URI second = server.register(prepared, bridge, 2, CourseIds.localVideoId("lesson"), 1, 0);
+            assertNotEquals(first, second, "each registration gets its own token");
+            assertTrue(server.isOwnPlayerUrl(first.toASCIIString()));
+            assertThrows(IllegalArgumentException.class,
+                    () -> server.register(prepared, "x'];alert(1)//", 1, "local:abc", 1, 0));
+        } finally {
+            server.dispose();
+        }
+        LocalMediaServer.Prepared stale = new LocalMediaServer.Prepared(video, null);
+        assertThrows(java.io.IOException.class, () -> server.register(stale, bridge, 3, "local:abc", 1, 0),
+                "a disposed server refuses new registrations");
     }
 
     @Test

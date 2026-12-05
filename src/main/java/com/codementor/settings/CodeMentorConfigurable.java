@@ -1,5 +1,6 @@
 package com.codementor.settings;
 
+import com.intellij.util.ui.JBUI;
 import com.codementor.model.ConnectionTester;
 import com.codementor.model.ModelEndpointValidator;
 import com.codementor.review.ReviewCoordinator;
@@ -33,7 +34,6 @@ import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import java.awt.Insets;
 import java.util.Arrays;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
@@ -528,7 +528,7 @@ public final class CodeMentorConfigurable implements Configurable {
     private static GridBagConstraints constraints() {
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.anchor = GridBagConstraints.WEST;
-        gbc.insets = new Insets(4, 4, 4, 4);
+        gbc.insets = JBUI.insets(4);
         return gbc;
     }
 

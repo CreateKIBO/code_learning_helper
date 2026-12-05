@@ -42,8 +42,10 @@ class CourseLibraryCoreTest {
     private final AtomicLong clock = new AtomicLong(1_000);
 
     @AfterEach
-    void stop() {
-        executors.forEach(ExecutorService::shutdownNow);
+    void stop() throws InterruptedException {
+        // Let queued writes finish before @TempDir is deleted; interrupting them races the cleanup.
+        executors.forEach(ExecutorService::shutdown);
+        for (ExecutorService executor : executors) assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS));
     }
 
     CourseLibraryCore open() throws Exception {

@@ -39,13 +39,17 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         service = new CoursePlayerService(library, false);
         host = new FakeHost();
         service.setHostFactoryForTests(failed -> host);
+        media = new LocalMediaServer();
+        service.setMediaServerForTests(media);
     }
 
     @Override
     protected void tearDown() throws Exception {
         try {
             Disposer.dispose(service);
-            io.shutdownNow();
+            media.dispose();
+            io.shutdown();
+            io.awaitTermination(5, TimeUnit.SECONDS);
         } finally {
             super.tearDown();
         }
@@ -201,6 +205,90 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         service.continueLearning(getProject(), VIDEO, null);
         library.remove(VIDEO);
         assertTrue(host.closed);
+        assertFalse(service.isOpen());
+    }
+
+    // ---------------------------------------------------------------- local videos off the EDT
+
+    private final List<Runnable> pending = new ArrayList<>();
+    private LocalMediaServer media;
+
+    private String localCourse(Path... videos) {
+        Course course = new Course(com.codementor.course.CourseIds.localCourseId("test:" + root), "本地课");
+        int index = 0;
+        for (Path video : videos) {
+            course.lessons.add(Lesson.local(com.codementor.course.CourseIds.localVideoId(video.toString()), 1,
+                    "第" + (++index) + "集", video.toString(), ""));
+        }
+        return library.importCourse(course).id();
+    }
+
+    private void runBackground() {
+        while (!pending.isEmpty()) {
+            List<Runnable> batch = List.copyOf(pending);
+            pending.clear();
+            batch.forEach(Runnable::run);
+        }
+        PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
+    }
+
+    public void testLocalVideoIsPreparedOffTheEdtAndOnlyTheLatestRequestOpens() throws Exception {
+        service.setBackgroundExecutorForTests(pending::add);
+        Path first = Files.write(root.resolve("01 入门.mp4"), new byte[]{1, 2, 3});
+        Path second = Files.write(root.resolve("02 数组.mp4"), new byte[]{4, 5, 6});
+        Files.writeString(root.resolve("02 数组.srt"), "1\n00:00:01,000 --> 00:00:02,000\n字幕\n");
+        String courseId = localCourse(first, second);
+        var lessons = library.course(courseId).lessons();
+
+        service.continueLearning(getProject(), courseId, lessons.get(0).id());
+        assertEquals("file checks wait for the background thread", 1, pending.size());
+        assertTrue(host.requests.isEmpty());
+        assertEquals("正在打开本地视频…", service.state().message());
+
+        // A second click before the first preparation finishes wins; the first result is dropped.
+        service.continueLearning(getProject(), courseId, lessons.get(1).id());
+        runBackground();
+        assertEquals(1, host.requests.size());
+        var opened = host.requests.get(0);
+        assertEquals(lessons.get(1).id(), opened.lessonId());
+        assertTrue(opened.local());
+        assertTrue(opened.watchUrl().toString().startsWith("http://127.0.0.1:"));
+        assertTrue(service.isOpen());
+
+        // Seeking within the loaded local lesson reuses the page and needs no disk access.
+        service.reviewEvidence(getProject(), courseId, lessons.get(1).id(), 30);
+        assertTrue(pending.isEmpty());
+        assertTrue(host.requests.get(1).seekInPlace());
+        assertEquals(opened.watchUrl(), host.requests.get(1).watchUrl());
+    }
+
+    public void testMissingLocalFileKeepsTrackingTheLessonThatIsPlaying() throws Exception {
+        service.setBackgroundExecutorForTests(pending::add);
+        service.continueLearning(getProject(), VIDEO, null);
+        long generation = host.requests.get(0).generation();
+        service.sample(generation, "playing", 1_200, VIDEO, 2);
+
+        String courseId = localCourse(root.resolve("已删除.mp4"));
+        service.continueLearning(getProject(), courseId, null);
+        runBackground();
+        assertEquals("the playing lesson stays loaded", 1, host.requests.size());
+        assertTrue(service.state().message(), service.state().message().contains("找不到本地视频文件"));
+        assertEquals(VIDEO + ":2", service.state().lessonId());
+
+        // The page that is still playing keeps saving progress.
+        service.sample(generation, "paused", 1_250, VIDEO, 2);
+        flush();
+        assertEquals(1_250, library.course(VIDEO).lesson(VIDEO + ":2").seconds());
+    }
+
+    public void testClosingWhileALocalVideoIsPreparingOpensNothing() throws Exception {
+        service.setBackgroundExecutorForTests(pending::add);
+        Path video = Files.write(root.resolve("03.mp4"), new byte[]{7});
+        String courseId = localCourse(video);
+        service.continueLearning(getProject(), courseId, null);
+        service.close();
+        runBackground();
+        assertTrue(host.requests.isEmpty());
         assertFalse(service.isOpen());
     }
 

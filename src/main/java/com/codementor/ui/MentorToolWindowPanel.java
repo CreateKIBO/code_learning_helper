@@ -18,6 +18,8 @@ import com.codementor.review.VerificationStatus;
 import com.codementor.settings.CodeMentorProjectConsent;
 import com.codementor.settings.CodeMentorConfigurable;
 import com.codementor.settings.CodeMentorSettings;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.ActionManager;
@@ -159,7 +161,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     }
 
     private void setupUi() {
-        headerLabel.setFont(headerLabel.getFont().deriveFont(Font.BOLD, 16f));
+        headerLabel.setFont(MentorUi.labelFont(3, true));
         headerLabel.getAccessibleContext().setAccessibleName("当前学习目标");
         contextLabel.setForeground(JBColor.GRAY);
 
@@ -184,7 +186,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         knowledgeItem.setToolTipText("管理项目扫描授权，查看、刷新或删除项目画像");
         knowledgeItem.addActionListener(e -> ProjectKnowledgeDialogs.manage(project));
         knowledgeLabel.setForeground(JBColor.GRAY);
-        knowledgeLabel.setFont(knowledgeLabel.getFont().deriveFont(11f));
+        knowledgeLabel.setFont(MentorUi.labelFont(-2, false));
         // 状态行本身就是入口：点一下即可开启、查看或撤销，不必先去“更多…”里找。
         knowledgeLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         knowledgeLabel.addMouseListener(new MouseAdapter() {
@@ -249,16 +251,13 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         if (SwingUtilities.isEventDispatchThread()) {
             render();
         } else {
-            SwingUtilities.invokeLater(this::render);
+            uiLater(this::render);
         }
     }
 
     /** 项目画像授权或内容变化；可能来自后台线程，只刷新状态行，不重建卡片。 */
     private void onKnowledgeChanged() {
-        SwingUtilities.invokeLater(() -> {
-            if (disposed || project.isDisposed()) return;
-            refreshKnowledgeLabel();
-        });
+        uiLater(this::refreshKnowledgeLabel);
     }
 
     private void refreshKnowledgeLabel() {
@@ -360,8 +359,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         renderedReviewId = currentReviewId;
         if (scrollPane != null) {
             int targetScroll = preserveScroll ? previousScroll : 0;
-            SwingUtilities.invokeLater(() -> {
-                if (disposed || project.isDisposed()) return;
+            uiLater(() -> {
                 JScrollBar bar = scrollPane.getVerticalScrollBar();
                 bar.setValue(Math.min(targetScroll, bar.getMaximum()));
             });
@@ -377,7 +375,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         JPanel introduction = new JPanel(new BorderLayout(0, 8));
         MentorUi.accentSurface(introduction);
         JBTextArea title = MentorUi.text("选中代码，或把光标放进方法里");
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 17f));
+        title.setFont(MentorUi.labelFont(4, true));
         introduction.add(title, BorderLayout.NORTH);
         introduction.add(MentorUi.text("先看懂再动手改，改完可以直接检查有没有解决。"), BorderLayout.CENTER);
         path.add(introduction);
@@ -567,7 +565,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 ? "仅根据当前代码和项目结构分析，未实际编译运行。"
                 : "仅根据当前代码分析，未实际编译运行。");
         limitation.setForeground(JBColor.GRAY);
-        limitation.setFont(limitation.getFont().deriveFont(11f));
+        limitation.setFont(MentorUi.labelFont(-2, false));
         panel.add(limitation, BorderLayout.SOUTH);
         return panel;
     }
@@ -828,14 +826,14 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 "代码已修改，当前结果可能过期",
                 AllIcons.General.Warning,
                 SwingConstants.LEFT);
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 13f));
+        title.setFont(MentorUi.labelFont(0, true));
         title.setForeground(COLOR_EXPIRY_TITLE);
 
         JBLabel desc = new JBLabel(
                 "<html>代码已经改过，下面的内容可能对不上当前行。"
                         + "<br>点上方按钮重新分析即可。</html>");
         desc.setForeground(JBColor.GRAY);
-        desc.setFont(desc.getFont().deriveFont(11f));
+        desc.setFont(MentorUi.labelFont(-2, false));
 
         banner.add(title, BorderLayout.NORTH);
         banner.add(desc, BorderLayout.CENTER);
@@ -855,7 +853,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 "请求失败",
                 AllIcons.General.Error,
                 SwingConstants.LEFT);
-        title.setFont(title.getFont().deriveFont(Font.BOLD, 13f));
+        title.setFont(MentorUi.labelFont(0, true));
         title.setForeground(JBColor.RED);
 
         JBLabel msg = new JBLabel("<html>" + escape(message != null ? message : "未知错误") + "</html>");
@@ -863,7 +861,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
 
         JBTextArea hint = MentorUi.text("可以直接重试；如果一直失败，打开设置检查 API Key 和模型地址。");
         hint.setForeground(JBColor.GRAY);
-        hint.setFont(hint.getFont().deriveFont(11f));
+        hint.setFont(MentorUi.labelFont(-2, false));
 
         JPanel text = new JPanel(new BorderLayout(0, 2));
         text.setOpaque(false);
@@ -972,7 +970,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         exportItem.setEnabled(false);
         Path path = target.getFile().toPath();
         exportFuture = LearningHistoryService.getInstance().exportMarkdown(path)
-                .whenComplete((savedPath, error) -> SwingUtilities.invokeLater(() -> {
+                .whenComplete((savedPath, error) -> dialogLater(() -> {
                     if (disposed || project.isDisposed()) return;
                     exportItem.setEnabled(true);
                     refreshActivityIndicator();
@@ -1008,7 +1006,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     private void showLearningSummary() {
         summaryItem.setEnabled(false);
         summaryFuture = LearningHistoryService.getInstance().loadSummary()
-                .whenComplete((summary, error) -> SwingUtilities.invokeLater(() -> {
+                .whenComplete((summary, error) -> dialogLater(() -> {
                     if (disposed || project.isDisposed()) return;
                     summaryItem.setEnabled(true);
                     refreshActivityIndicator();
@@ -1066,7 +1064,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         }
         privacyItem.setEnabled(false);
         clearHistoryFuture = LearningHistoryService.getInstance().clearHistory()
-                .whenComplete((unused, error) -> SwingUtilities.invokeLater(() -> {
+                .whenComplete((unused, error) -> dialogLater(() -> {
                     if (disposed || project.isDisposed()) return;
                     privacyItem.setEnabled(true);
                     refreshActivityIndicator();
@@ -1083,6 +1081,22 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     }
 
     // ---------- 小工具 ----------
+
+    /**
+     * UI refresh through the IDE queue rather than the raw Swing queue: since 2025.1 raw Swing runnables
+     * no longer get the write-intent lock or modality handling. Skipped once the panel or project is
+     * gone. Runs under any modality so the sidebar stays current behind dialogs.
+     */
+    private void uiLater(Runnable action) {
+        ApplicationManager.getApplication().invokeLater(action, ModalityState.any(),
+                ignored -> disposed || project.isDisposed());
+    }
+
+    /** Like {@link #uiLater} but waits until no modal dialog is open, because the action shows one. */
+    private void dialogLater(Runnable action) {
+        ApplicationManager.getApplication().invokeLater(action, ModalityState.NON_MODAL,
+                ignored -> disposed || project.isDisposed());
+    }
 
     private static String statusText(ReviewStatus s, ReviewMode mode) {
         switch (s) {

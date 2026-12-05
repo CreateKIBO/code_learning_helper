@@ -91,6 +91,10 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     private WeakReference<Project> lastProject = new WeakReference<>(null);
     private WeakReference<Editor> lastEditor = new WeakReference<>(null);
     private HostFactory hostFactory = this::createHost;
+    /** Bumped by every play and close (EDT), so a slow local preparation can never open a stale lesson. */
+    private long playRequests;
+    private java.util.concurrent.Executor background = AppExecutorUtil.getAppExecutorService();
+    private java.util.function.Supplier<LocalMediaServer> mediaServer = LocalMediaServer::getInstance;
 
     interface HostFactory {
         @Nullable CoursePlayerHost create(Engine engine);
@@ -165,17 +169,118 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     }
 
     void play(@Nullable Project origin, String courseId, String lessonId, int seconds, PlaybackTracker.Mode mode) {
+        play(origin, courseId, lessonId, seconds, mode, false);
+    }
+
+    /**
+     * Opens or retargets the player. Bilibili lessons start immediately. Local lessons first check their
+     * files and start the loopback server on a background thread, because a course on a removable or
+     * network drive can stall disk access for seconds; the EDT only continues with the result if no newer
+     * play or close happened meanwhile.
+     */
+    private void play(@Nullable Project origin, String courseId, String lessonId, int seconds,
+                      PlaybackTracker.Mode mode, boolean reload) {
         if (origin != null) rememberProject(origin);
+        long request = ++playRequests;
         CourseView view = library.course(courseId);
         LessonView lesson = view == null ? null : view.lesson(lessonId);
         if (lesson == null) {
             setMessage("这一集已从课程库移除。");
             return;
         }
+        if (!lesson.isLocal() || !reload && reusesLoadedLocalLesson(lesson)) {
+            start(courseId, lessonId, seconds, mode, reload, null);
+            return;
+        }
+        String videoPath = lesson.localPath();
+        String subtitlePath = lesson.subtitlePath();
+        setMessage("正在打开本地视频…");
+        background.execute(() -> {
+            LocalMedia media = null;
+            String failure = null;
+            try {
+                media = prepareLocal(videoPath, subtitlePath);
+            } catch (IOException | RuntimeException error) {
+                failure = localFailure(error, videoPath);
+            }
+            LocalMedia prepared = media;
+            String problem = failure;
+            edt(() -> {
+                // A newer play, a close, or the window closing makes this result stale.
+                if (request != playRequests) return;
+                if (prepared == null) setMessage(problem);
+                else start(courseId, lessonId, seconds, mode, reload, prepared);
+            });
+        });
+    }
+
+    /** Files of one local lesson, checked off the EDT. */
+    record LocalMedia(Path video, LocalMediaServer.Prepared prepared) {}
+
+    private LocalMedia prepareLocal(String videoPath, @Nullable String subtitlePath) throws IOException {
+        Path video = Path.of(videoPath);
+        if (!Files.isRegularFile(video)) {
+            throw new java.io.FileNotFoundException(video.toString());
+        }
+        Path subtitle = null;
+        if (subtitlePath != null && !subtitlePath.isBlank()) {
+            Path explicit = Path.of(subtitlePath);
+            if (Files.isRegularFile(explicit)) subtitle = explicit;
+        }
+        if (subtitle == null) subtitle = LocalCourseSource.findSiblingSubtitle(video);
+        return new LocalMedia(video, mediaServer.get().prepare(video, subtitle));
+    }
+
+    private static String localFailure(Throwable error, String videoPath) {
+        if (error instanceof java.io.FileNotFoundException || error instanceof java.nio.file.InvalidPathException) {
+            String name;
+            try {
+                Path file = Path.of(videoPath).getFileName();
+                name = file == null ? videoPath : file.toString();
+            } catch (RuntimeException invalid) {
+                name = videoPath;
+            }
+            return "找不到本地视频文件（可能已移动或删除）：" + name;
+        }
+        return error.getMessage() == null || error.getMessage().isBlank() ? "无法打开本集视频。" : error.getMessage();
+    }
+
+    private boolean reusesLoadedLocalLesson(LessonView lesson) {
+        PlaybackTracker.Target current = tracker.target();
+        return host != null && current != null && current.video().equals(lesson.video())
+                && current.part() == lesson.part() && host.supportsMediaControl()
+                && lastRequest != null && lastRequest.local() && activeLocalFile != null;
+    }
+
+    /** Continues {@link #play} on the EDT; {@code media} is null for Bilibili lessons and for a reused local page. */
+    private void start(String courseId, String lessonId, int seconds, PlaybackTracker.Mode mode, boolean reload,
+                       @Nullable LocalMedia media) {
+        CourseView view = library.course(courseId);
+        LessonView lesson = view == null ? null : view.lesson(lessonId);
+        if (lesson == null) {
+            setMessage("这一集已从课程库移除。");
+            return;
+        }
+        boolean isLocal = lesson.isLocal();
+        URI watch = null;
+        URI embed = null;
+        if (!isLocal) {
+            // Validate before touching the tracker, so a bad lesson never stops tracking what is playing.
+            try {
+                watch = BilibiliCourseSource.watchUrl(lesson.video(), lesson.part(), Math.max(0, seconds));
+                embed = BilibiliCourseSource.playerUrl(lesson.video(), lesson.part(), lesson.cid(), Math.max(0, seconds));
+            } catch (IllegalArgumentException invalid) {
+                setMessage(invalid.getMessage() == null ? "无法打开本集视频。" : invalid.getMessage());
+                return;
+            }
+        } else if (media == null && !reusesLoadedLocalLesson(lesson)) {
+            setMessage("无法打开本集视频。");
+            return;
+        }
         persist(tracker.flush(now()));
         if (preferences == null) preferences = PlayerPreferences.load();
         PlaybackTracker.Target current = tracker.target();
-        boolean sameLesson = host != null && current != null && current.video().equals(lesson.video())
+        boolean sameLesson = !reload && host != null && current != null && current.video().equals(lesson.video())
                 && current.part() == lesson.part() && host.supportsMediaControl();
         PlaybackTracker.Target target = new PlaybackTracker.Target(courseId, lessonId, lesson.video(), lesson.part(),
                 mode, Math.max(0, seconds));
@@ -194,32 +299,23 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         }
         course = view;
         int index = view.indexOf(lessonId);
-        boolean isLocal = lesson.isLocal();
-        URI watch;
-        URI embed;
         Path localVideoFile = null;
-        try {
-            if (isLocal) {
-                localVideoFile = Path.of(lesson.localPath());
-                if (!Files.isRegularFile(localVideoFile)) {
+        if (isLocal) {
+            if (media == null) {
+                watch = lastRequest.watchUrl();
+                localVideoFile = activeLocalFile;
+            } else {
+                try {
+                    watch = mediaServer.get().register(media.prepared(), bridgeName, generation,
+                            lesson.video(), lesson.part(), Math.max(0, seconds));
+                } catch (IOException | IllegalArgumentException unavailable) {
                     if (!sameLesson) tracker.end();
-                    setMessage("找不到本地视频文件（可能已移动或删除）：" + localVideoFile.getFileName());
+                    setMessage(unavailable.getMessage() == null ? "无法打开本集视频。" : unavailable.getMessage());
                     return;
                 }
-                Path subtitleFile = resolveLocalSubtitle(lesson, localVideoFile);
-                watch = sameLesson && lastRequest != null && lastRequest.local()
-                        ? lastRequest.watchUrl()
-                        : LocalMediaServer.getInstance().register(localVideoFile, subtitleFile, bridgeName,
-                        generation, lesson.video(), lesson.part(), Math.max(0, seconds));
-                embed = watch;
-            } else {
-                watch = BilibiliCourseSource.watchUrl(lesson.video(), lesson.part(), Math.max(0, seconds));
-                embed = BilibiliCourseSource.playerUrl(lesson.video(), lesson.part(), lesson.cid(), Math.max(0, seconds));
+                localVideoFile = media.video();
             }
-        } catch (IllegalArgumentException | IOException invalid) {
-            if (!sameLesson) tracker.end();
-            setMessage(invalid.getMessage() == null ? "无法打开本集视频。" : invalid.getMessage());
-            return;
+            embed = watch;
         }
         activeLocalFile = localVideoFile;
         if (host == null) {
@@ -279,6 +375,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
 
     /** Saves progress now and detaches the host; the host then flushes notes and releases native resources. */
     public void close() {
+        playRequests++;
         if (host == null) return;
         persist(tracker.flush(now()));
         tracker.end();
@@ -298,9 +395,8 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         if (host == null || target == null || lastRequest == null || !lastRequest.local()) return;
         if (!target.courseId().equals(courseId) || !target.lessonId().equals(lessonId)) return;
         int currentSec = Math.max(0, tracker.latestSeconds() >= 0 ? tracker.latestSeconds() : target.startSeconds());
-        lastRequest = null;
-        tracker.end();
-        play(null, courseId, lessonId, currentSec, target.mode());
+        // The current page keeps reporting progress until the reloaded one replaces it.
+        play(null, courseId, lessonId, currentSec, target.mode(), true);
     }
 
     /**
@@ -405,29 +501,25 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         if (parent != null) openLocalPath(parent, "无法打开本地视频所在文件夹。");
     }
 
+    /** {@code Desktop.open} and the existence check can block on slow drives; neither runs on the EDT. */
     private void openLocalPath(Path path, String failureMessage) {
-        if (!Files.exists(path)) {
-            setMessage("目标文件或文件夹不存在。");
-            return;
-        }
-        try {
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-                Desktop.getDesktop().open(path.toFile());
-            } else {
-                BrowserUtil.browse(path.toUri());
+        background.execute(() -> {
+            String problem = null;
+            try {
+                if (!Files.exists(path)) {
+                    problem = "目标文件或文件夹不存在。";
+                } else if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                    Desktop.getDesktop().open(path.toFile());
+                } else {
+                    BrowserUtil.browse(path.toUri());
+                }
+            } catch (IOException | RuntimeException error) {
+                LOG.warn("Unable to open local path " + path, error);
+                problem = failureMessage;
             }
-        } catch (IOException | UnsupportedOperationException error) {
-            LOG.warn("Unable to open local path " + path, error);
-            setMessage(failureMessage);
-        }
-    }
-
-    private static @Nullable Path resolveLocalSubtitle(LessonView lesson, Path videoFile) {
-        if (lesson.subtitlePath() != null && !lesson.subtitlePath().isBlank()) {
-            Path explicit = Path.of(lesson.subtitlePath());
-            if (Files.isRegularFile(explicit)) return explicit;
-        }
-        return LocalCourseSource.findSiblingSubtitle(videoFile);
+            String shown = problem;
+            if (shown != null) edt(() -> setMessage(shown));
+        });
     }
 
     @Override
@@ -439,6 +531,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     @Override
     public void closed(CoursePlayerHost source) {
         if (source != host) return;
+        playRequests++;
         persist(tracker.flush(now()));
         tracker.end();
         host = null;
@@ -692,6 +785,14 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
             case JCEF -> JcefPlayerHost.isSupported() ? new JcefPlayerHost(this) : null;
             case EXTERNAL -> new ExternalBrowserHost(this);
         };
+    }
+
+    void setBackgroundExecutorForTests(java.util.concurrent.Executor executor) {
+        background = executor;
+    }
+
+    void setMediaServerForTests(LocalMediaServer server) {
+        mediaServer = () -> server;
     }
 
     void setHostFactoryForTests(@Nullable HostFactory factory) {

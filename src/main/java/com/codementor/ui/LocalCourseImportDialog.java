@@ -22,7 +22,6 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
-import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
 import java.nio.file.Files;
@@ -82,7 +81,7 @@ final class LocalCourseImportDialog extends DialogWrapper {
     @Override
     protected JComponent createCenterPanel() {
         JPanel root = new JPanel(new BorderLayout(0, 8));
-        root.setPreferredSize(new Dimension(680, 440));
+        root.setPreferredSize(JBUI.size(680, 440));
 
         JPanel top = new JPanel(new GridLayout(0, 1, 0, 6));
         JPanel titleRow = new JPanel(new BorderLayout(8, 0));

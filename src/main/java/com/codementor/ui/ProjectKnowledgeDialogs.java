@@ -13,7 +13,6 @@ import com.intellij.util.ui.JBUI;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
-import java.awt.Dimension;
 
 /** “读取整个项目”授权与项目画像管理的全部对话框。 */
 public final class ProjectKnowledgeDialogs {
@@ -120,7 +119,7 @@ public final class ProjectKnowledgeDialogs {
             area.setBorder(JBUI.Borders.empty(8));
             area.setCaretPosition(0);
             JBScrollPane scroll = new JBScrollPane(area);
-            scroll.setPreferredSize(new Dimension(640, 420));
+            scroll.setPreferredSize(JBUI.size(640, 420));
             return scroll;
         }
     }

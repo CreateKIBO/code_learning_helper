@@ -739,14 +739,20 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private void refreshLocalCourse() {
         if (course == null || course.sourceRoot().isBlank()) return;
-        Path root = Path.of(course.sourceRoot());
-        if (!Files.isDirectory(root)) {
-            setStatus("原课程文件夹不存在或已移动：" + course.sourceRoot());
-            return;
-        }
+        String sourceRoot = course.sourceRoot();
         String currentTitle = course.title();
         boolean recursive = course.recursive();
-        runIo("正在刷新本地课程文件夹…", () -> LocalCourseSource.scan(List.of(root), recursive), scan -> {
+        // The folder may live on a slow or disconnected drive: check it on the I/O thread, not the EDT.
+        runIo("正在刷新本地课程文件夹…", () -> {
+            Path root;
+            try {
+                root = Path.of(sourceRoot);
+            } catch (java.nio.file.InvalidPathException invalid) {
+                throw new IOException("原课程文件夹路径无效：" + sourceRoot);
+            }
+            if (!Files.isDirectory(root)) throw new IOException("原课程文件夹不存在或已移动：" + sourceRoot);
+            return LocalCourseSource.scan(List.of(root), recursive);
+        }, scan -> {
             CourseView refreshed;
             try {
                 refreshed = library.importCourse(LocalCourseSource.buildCourse(
@@ -1064,7 +1070,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 JBTextArea text = readOnlyText();
                 text.setText(version.text());
                 JBScrollPane scroll = new JBScrollPane(text);
-                scroll.setPreferredSize(new Dimension(560, 360));
+                scroll.setPreferredSize(JBUI.size(560, 360));
                 showDialog(kind + "版本：" + version.origin(), "关闭", scroll);
             });
             item.add("设为当前（当前内容保留为其他版本）").addActionListener(event -> {
@@ -1118,6 +1124,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             subtitlePath = chosen.toNioPath().toAbsolutePath().normalize();
         } catch (UnsupportedOperationException invalid) {
             setStatus("所选字幕不是本地文件。");
+            return;
+        }
+        // Native choosers (Windows/macOS, IDEA 2024.3+) ignore withFileFilter, so check the choice itself.
+        if (!LocalSubtitleParser.isSubtitleFile(subtitlePath)) {
+            setStatus("请选择 .srt 或 .vtt 字幕文件。");
             return;
         }
         runIo("正在解析本地字幕…", () -> LocalSubtitleParser.toTranscript(subtitlePath), imported ->
@@ -1425,7 +1436,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         JPanel body = new JPanel(new BorderLayout(0, 6));
         body.add(new JBLabel("模型地址  " + config.endpoint()), BorderLayout.NORTH);
         body.add(new JBScrollPane(text), BorderLayout.CENTER);
-        body.setPreferredSize(new Dimension(680, 420));
+        body.setPreferredSize(JBUI.size(680, 420));
         return showDialog("跟课内容发送预览", first ? "发送并记住此地址" : "本次发送", body);
     }
 

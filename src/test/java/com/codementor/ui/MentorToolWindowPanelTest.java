@@ -64,6 +64,39 @@ public class MentorToolWindowPanelTest extends LightPlatformTestCase {
         });
     }
 
+    public void testHeadingsScaleWithTheIdeFontInsteadOfFixedPointSizes() throws Throwable {
+        EdtTestUtil.runInEdtAndWait(() -> {
+            java.awt.Font original = javax.swing.UIManager.getFont("Label.font");
+            ReviewSession session = ReviewSession.getInstance(getProject());
+            session.reset();
+            try {
+                // Simulate IDE zoom / Linux HiDPI: the IDE label font doubles.
+                javax.swing.UIManager.put("Label.font",
+                        new javax.swing.plaf.FontUIResource(original.getName(), java.awt.Font.PLAIN, original.getSize() * 2));
+                float label = com.intellij.util.ui.JBUI.Fonts.label().getSize2D();
+                assertEquals(original.getSize() * 2f, label, 0.01f);
+                MentorToolWindowPanel panel = new MentorToolWindowPanel(getProject());
+                try {
+                    JTextArea header = descendants(panel, JTextArea.class).stream()
+                            .filter(area -> "当前学习目标".equals(area.getAccessibleContext().getAccessibleName()))
+                            .findFirst().orElseThrow();
+                    assertTrue(header.getFont().isBold());
+                    assertEquals("heading stays 3pt above the zoomed label font",
+                            label + com.intellij.ui.scale.JBUIScale.scale(3f), header.getFont().getSize2D(), 0.01f);
+                    assertTrue("the old fixed 16pt heading would be smaller than body text here",
+                            header.getFont().getSize2D() > 16f);
+                } finally {
+                    panel.dispose();
+                }
+                assertEquals(label - com.intellij.ui.scale.JBUIScale.scale(2f), MentorUi.labelFont(-2, false).getSize2D(), 0.01f);
+                assertEquals(label, MentorUi.labelFont(0, true).getSize2D(), 0.01f);
+            } finally {
+                javax.swing.UIManager.put("Label.font", original);
+                session.reset();
+            }
+        });
+    }
+
     public void testProgressAndPendingFilterFollowFeedbackVerificationAndNewReview() throws Throwable {
         EdtTestUtil.runInEdtAndWait(() -> {
             ReviewSession session = ReviewSession.getInstance(getProject());
