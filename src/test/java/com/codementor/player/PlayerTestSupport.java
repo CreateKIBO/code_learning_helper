@@ -24,8 +24,16 @@ public final class PlayerTestSupport {
         return ((CoursePlayerServiceTest.FakeHost) host).closed;
     }
 
+    /** Runs local-file preparation inline and uses {@code server} instead of the application media server. */
+    public static void useInlineLocalMedia(CoursePlayerService service, LocalMediaServer server) {
+        service.setBackgroundExecutorForTests(Runnable::run);
+        service.setMediaServerForTests(server);
+    }
+
     public static void restoreDefaultHost(CoursePlayerService service) {
         service.close();
         service.setHostFactoryForTests(null);
+        service.setBackgroundExecutorForTests(com.intellij.util.concurrency.AppExecutorUtil.getAppExecutorService());
+        service.setMediaServerForTests(null);
     }
 }

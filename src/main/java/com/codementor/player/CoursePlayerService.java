@@ -807,8 +807,8 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         background = executor;
     }
 
-    void setMediaServerForTests(LocalMediaServer server) {
-        mediaServer = () -> server;
+    void setMediaServerForTests(@Nullable LocalMediaServer server) {
+        mediaServer = server == null ? LocalMediaServer::getInstance : () -> server;
     }
 
     void setHostFactoryForTests(@Nullable HostFactory factory) {

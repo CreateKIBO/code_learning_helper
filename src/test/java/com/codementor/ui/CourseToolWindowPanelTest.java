@@ -123,6 +123,47 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         }
     }
 
+    public void testRefreshingWhilePlayingReloadsTheLessonThatGainedASubtitle() throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("codementor-refresh");
+        java.nio.file.Files.write(dir.resolve("01-IOC.mp4"), new byte[]{1});
+        java.nio.file.Files.write(dir.resolve("02-AOP.mp4"), new byte[]{2});
+        var media = new com.codementor.player.LocalMediaServer();
+        PlayerTestSupport.useInlineLocalMedia(player, media);
+        var scan1 = com.codementor.course.LocalCourseSource.scan(List.of(dir), true);
+        var local = library.importCourse(com.codementor.course.LocalCourseSource.buildCourse(
+                "Spring", scan1.sourceRoot(), true, scan1.lessons()));
+        String ioc = local.lessons().get(0).id();
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            player.continueLearning(getProject(), local.id(), ioc);
+            settle();
+            assertEquals(List.of(ioc + "@0:load"), PlayerTestSupport.openedLessons(host));
+
+            // A subtitle appears next to the playing video; the learner refreshes the folder.
+            java.nio.file.Files.writeString(dir.resolve("01-IOC.srt"), "1\n00:00:01,000 --> 00:00:02,000\n控制反转\n");
+            var before = library.course(local.id());
+            var scan2 = com.codementor.course.LocalCourseSource.scan(List.of(dir), true);
+            library.importCourse(com.codementor.course.LocalCourseSource.buildCourse(
+                    "Spring", scan2.sourceRoot(), true, scan2.lessons()));
+            var running = panel.importDiscoveredSubtitles(local.id(),
+                    com.codementor.course.LocalCourseSource.subtitlesToImportOnRefresh(before, scan2.lessons()), "已刷新 2 集本地课程");
+            assertEquals("feedback while the import runs", "已刷新 2 集本地课程，正在导入 1 个字幕…", panel.statusTextForTests());
+            running.get(10, TimeUnit.SECONDS);
+            settle();
+
+            assertEquals("已刷新 2 集本地课程，自动导入 1 个字幕。", panel.statusTextForTests());
+            List<String> opened = PlayerTestSupport.openedLessons(host);
+            assertEquals("the playing lesson reloads once with its new subtitle track", 2, opened.size());
+            assertEquals(ioc + "@0:load", opened.get(1));
+            assertTrue(library.content(local.id(), ioc).get(5, TimeUnit.SECONDS).subtitles().contains("控制反转"));
+        } finally {
+            panel.dispose();
+            library.remove(local.id());
+            library.flush().get(10, TimeUnit.SECONDS);
+            media.dispose();
+        }
+    }
+
     public void testRemovalWarningExplainsWhatIsDeleted() {
         String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
         for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {

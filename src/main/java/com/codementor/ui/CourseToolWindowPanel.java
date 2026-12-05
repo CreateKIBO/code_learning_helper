@@ -41,7 +41,6 @@ import com.intellij.openapi.ui.InputValidator;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
-import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
@@ -768,16 +767,23 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         });
     }
 
-    private void importDiscoveredSubtitles(String targetCourseId, List<LocalCourseSource.ScannedLesson> lessonsToScan,
-                                           String baseMessage) {
+    /**
+     * Imports sibling subtitle files in the background. The status says so right away (the folder scan is
+     * already finished), and a lesson that is playing locally reloads so its new subtitle track appears,
+     * just like after importing a subtitle by hand.
+     */
+    java.util.concurrent.Future<?> importDiscoveredSubtitles(String targetCourseId,
+                                                            List<LocalCourseSource.ScannedLesson> lessonsToScan,
+                                                            String baseMessage) {
         List<LocalCourseSource.ScannedLesson> withSubs = lessonsToScan.stream()
                 .filter(item -> item.subtitlePath() != null).toList();
         if (withSubs.isEmpty()) {
             setStatus(baseMessage + "，所有项目都能看到。");
-            return;
+            return java.util.concurrent.CompletableFuture.completedFuture(null);
         }
-        AppExecutorUtil.getAppExecutorService().submit(() -> {
-            int imported = 0;
+        setStatus(baseMessage + "，正在导入 " + withSubs.size() + " 个字幕…");
+        return AppExecutorUtil.getAppExecutorService().submit(() -> {
+            List<String> imported = new ArrayList<>();
             for (LocalCourseSource.ScannedLesson item : withSubs) {
                 try {
                     String transcript = LocalSubtitleParser.toTranscript(item.subtitlePath());
@@ -785,7 +791,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                     library.updateSubtitles(targetCourseId, item.lessonId(), transcript)
                             .thenCompose(CourseLibraryCore.Accepted::durable)
                             .get(30, java.util.concurrent.TimeUnit.SECONDS);
-                    imported++;
+                    imported.add(item.lessonId());
                 } catch (IOException | RuntimeException | java.util.concurrent.ExecutionException
                          | java.util.concurrent.TimeoutException ignored) {
                     // Skip unreadable or unsaved individual subtitle files without blocking course import.
@@ -794,9 +800,16 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                     break;
                 }
             }
-            int count = imported;
-            later(() -> setStatus(baseMessage + (count > 0 ? "，自动导入 " + count + " 个字幕。" : "，所有项目都能看到。")));
+            int count = imported.size();
+            later(() -> {
+                for (String lessonKey : imported) player.reloadLocalIfPlaying(targetCourseId, lessonKey);
+                setStatus(baseMessage + (count > 0 ? "，自动导入 " + count + " 个字幕。" : "，所有项目都能看到。"));
+            });
         });
+    }
+
+    String statusTextForTests() {
+        return status.getText();
     }
 
     private static boolean isSupportedLocalVideo(VirtualFile file) {
@@ -1421,8 +1434,15 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
     }
 
+    /**
+     * Completion callbacks of background work. Same non-modal semantics as the tool window queue, but through
+     * the application queue with an expiry condition, so results never touch a disposed panel or project
+     * (the headless tool window manager used in tests silently dropped them).
+     */
     private void later(Runnable action) {
-        if (!disposed && !project.isDisposed()) ToolWindowManager.getInstance(project).invokeLater(action);
+        if (disposed || project.isDisposed()) return;
+        com.intellij.openapi.application.ApplicationManager.getApplication().invokeLater(action, ModalityState.NON_MODAL,
+                ignored -> disposed || project.isDisposed());
     }
 
     private void reportError(Throwable error) {
