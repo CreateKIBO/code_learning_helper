@@ -275,6 +275,34 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
                 CourseToolWindowPanel.evidenceClips(report));
     }
 
+    public void testCancellingTheSendPreviewSaysNothingWasSent() throws Exception {
+        var consent = com.codementor.settings.CodeMentorProjectConsent.getInstance(getProject());
+        consent.revoke();
+        var panel = new CourseToolWindowPanel(getProject());
+        List<String> previewed = new java.util.ArrayList<>();
+        panel.setPreviewConfirmerForTests((config, data, first) -> {
+            previewed.add(data);
+            return false;
+        });
+        try {
+            settle();
+            var question = (JTextArea) named(panel, "向跟课导师提问");
+            question.setText("为什么循环从 0 开始？");
+            ((JButton) named(panel, "问导师")).doClick();
+            settle();
+            assertEquals("the first request is previewed", 1, previewed.size());
+            assertTrue(previewed.get(0).contains("为什么循环从 0 开始？"));
+            assertEquals("no stale \"正在…\" status after cancelling", "已取消发送，本次内容没有离开本机。",
+                    panel.statusTextForTests());
+            assertEquals("the question is kept for another try", "为什么循环从 0 开始？", question.getText());
+            assertFalse("cancelling the preview grants nothing", consent.hasConsentFor(
+                    com.codementor.model.ModelRequestConfig.capture(com.codementor.settings.CodeMentorSettings.getInstance())));
+            assertTrue("the panel is idle again", named(panel, "问导师").isEnabled());
+        } finally {
+            panel.dispose();
+        }
+    }
+
     public void testRemovalWarningExplainsWhatIsDeleted() {
         String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
         for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {

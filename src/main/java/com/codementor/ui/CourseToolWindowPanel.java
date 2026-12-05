@@ -1360,7 +1360,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
         boolean first = !consent.hasConsentFor(config);
         if (first || settings.isPreviewEveryManualRequest()) {
-            if (!preview(config, request.data(), first)) return;
+            if (!previewConfirmer.confirm(config, request.data(), first)) {
+                // The previous step left a "正在…" status; say plainly that nothing was sent.
+                setStatus("已取消发送，本次内容没有离开本机。");
+                return;
+            }
             if (first) consent.grant(config);
         }
         OutboundRequestGuard guard = OutboundRequestGuard.getInstance(project);
@@ -1537,6 +1541,16 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private void setStatus(String message) {
         status.setText(message == null || message.isBlank() ? " " : message);
         status.setToolTipText(message);
+    }
+
+    interface PreviewConfirmer {
+        boolean confirm(ModelRequestConfig config, String data, boolean first);
+    }
+
+    private PreviewConfirmer previewConfirmer = this::preview;
+
+    void setPreviewConfirmerForTests(PreviewConfirmer confirmer) {
+        previewConfirmer = confirmer;
     }
 
     private boolean preview(ModelRequestConfig config, String data, boolean first) {
