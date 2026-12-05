@@ -215,6 +215,50 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         });
     }
 
+    public void testNotesSavedElsewhereKeepTheCaretInsteadOfJumpingToTheTop() throws Exception {
+        String lesson = VIDEO + ":2";
+        library.updateNotes(courseId, lesson, "第一行\n第二行\n第三行").get(5, TimeUnit.SECONDS).durable().get(5, TimeUnit.SECONDS);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var notes = (JTextArea) named(panel, "本集笔记");
+            assertEquals("第一行\n第二行\n第三行", notes.getText());
+            notes.setCaretPosition(6);
+
+            // The floating player's notes pane autosaves while the learner types there.
+            library.updateNotes(courseId, lesson, "第一行\n第二行\n第三行\n第四行").get(5, TimeUnit.SECONDS);
+            settle();
+            assertEquals("第一行\n第二行\n第三行\n第四行", notes.getText());
+            assertEquals("the caret stays where the learner was reading", 6, notes.getCaretPosition());
+            assertTrue(labels(panel).contains("已同步浮动播放器中的修改"));
+
+            // A shorter text clamps the caret instead of failing.
+            library.updateNotes(courseId, lesson, "短").get(5, TimeUnit.SECONDS);
+            settle();
+            assertEquals(1, notes.getCaretPosition());
+
+            // Unsaved typing here is never replaced by the other editor.
+            notes.setText("这里正在输入");
+            library.updateNotes(courseId, lesson, "浮动窗口的版本").get(5, TimeUnit.SECONDS);
+            for (int i = 0; i < 3; i++) {
+                library.flush().get(5, TimeUnit.SECONDS);
+                com.intellij.util.ui.UIUtil.dispatchAllInvocationEvents();
+            }
+            assertEquals("这里正在输入", notes.getText());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    private static List<String> labels(Container root) {
+        List<String> texts = new java.util.ArrayList<>();
+        for (Component child : root.getComponents()) {
+            if (child instanceof javax.swing.JLabel label && label.getText() != null) texts.add(label.getText());
+            if (child instanceof Container container) texts.addAll(labels(container));
+        }
+        return texts;
+    }
+
     public void testRemovalWarningExplainsWhatIsDeleted() {
         String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
         for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {

@@ -124,6 +124,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JBTextArea assessment = readOnlyText();
     private final JBTextArea subtitlesView = readOnlyText();
     private final JBTextArea notesEditor = new JBTextArea();
+    private final JBScrollPane notesScroll = new JBScrollPane(notesEditor);
     private final JBLabel notesStatus = new JBLabel(" ");
     private final JButton versionsButton = button("其他版本", this::showVersions);
     private final UndoManager notesUndo = new UndoManager();
@@ -379,7 +380,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         notesStatus.setForeground(JBColor.GRAY);
         notesStatus.setFont(JBUI.Fonts.smallFont());
         JPanel panel = new JPanel(new BorderLayout(0, 4));
-        panel.add(new JBScrollPane(notesEditor), BorderLayout.CENTER);
+        panel.add(notesScroll, BorderLayout.CENTER);
         JPanel footer = new JPanel(new BorderLayout(4, 0));
         footer.setBorder(JBUI.Borders.empty(0, 2));
         footer.add(notesStatus, BorderLayout.CENTER);
@@ -625,8 +626,30 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private void onContentChanged(LessonContent.Snapshot snapshot) {
         if (disposed || !snapshot.courseId().equals(courseId) || !snapshot.lessonId().equals(lessonId)) return;
         content = snapshot;
-        if (!notesDirty && !notesEditor.getText().equals(snapshot.notes())) showNotes(snapshot.notes(), true);
+        if (!notesDirty && !notesEditor.getText().equals(snapshot.notes())) syncNotesFromElsewhere(snapshot.notes());
         refresh();
+    }
+
+    /**
+     * Another editor (usually the floating player's notes pane, autosaving while the learner types there)
+     * changed the shared notes. Keep the caret and scroll position here instead of jumping to the top on
+     * every autosave. Undo history is dropped because its offsets refer to the replaced text.
+     */
+    private void syncNotesFromElsewhere(String text) {
+        int caret = notesEditor.getCaretPosition();
+        java.awt.Point view = notesScroll.getViewport().getViewPosition();
+        applyingNotes = true;
+        try {
+            notesAutosave.stop();
+            notesEditor.setText(text);
+            notesEditor.setCaretPosition(Math.min(caret, notesEditor.getDocument().getLength()));
+            notesUndo.discardAllEdits();
+            notesDirty = false;
+            notesStatus.setText("已同步浮动播放器中的修改");
+        } finally {
+            applyingNotes = false;
+        }
+        notesScroll.getViewport().setViewPosition(view);
     }
 
     private void playerChanged(CoursePlayerService.State state) {
