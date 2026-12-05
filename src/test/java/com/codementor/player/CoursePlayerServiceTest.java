@@ -380,6 +380,28 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         pending.clear();
     }
 
+    public void testATypedResumePositionMovesThePlayingLessonAndIsNotOverwritten() throws Exception {
+        service.continueLearning(getProject(), VIDEO, null);
+        var opened = host.requests.get(0);
+        service.sample(opened.generation(), "playing", 1_500, VIDEO, 2);
+
+        // "记时间点": the panel saves 10:00, then asks the player to follow.
+        library.recordResume(VIDEO, VIDEO + ":2", 600);
+        assertTrue(service.seekPlayingLesson(VIDEO, VIDEO + ":2", 600));
+        assertEquals(List.of(600), host.seeks);
+        service.close();
+        flush();
+        assertEquals("closing must not write back the old playing position", 600,
+                library.course(VIDEO).lesson(VIDEO + ":2").seconds());
+
+        // Not playing that lesson in resume mode: nothing moves.
+        service.continueLearning(getProject(), VIDEO, null);
+        assertFalse(service.seekPlayingLesson(VIDEO, VIDEO + ":1", 30));
+        service.reviewEvidence(getProject(), VIDEO, VIDEO + ":2", 35);
+        assertFalse("evidence review is left alone", service.seekPlayingLesson(VIDEO, VIDEO + ":2", 30));
+        assertEquals(List.of(600), host.seeks);
+    }
+
     private void flush() throws Exception {
         library.flush().get(5, TimeUnit.SECONDS);
         PlatformTestUtil.dispatchAllInvocationEventsInIdeEventQueue();
@@ -392,6 +414,7 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         final List<Long> flushTokens = new ArrayList<>();
         final List<Long> savedRevisions = new ArrayList<>();
         final List<Command> commands = new ArrayList<>();
+        final List<Integer> seeks = new ArrayList<>();
         boolean closed;
 
         @Override public String name() { return "测试播放器"; }
@@ -399,7 +422,7 @@ public class CoursePlayerServiceTest extends LightPlatformTestCase {
         @Override public boolean supportsNotes() { return true; }
         @Override public void open(OpenRequest request) { requests.add(request); }
         @Override public void command(Command command) { commands.add(command); }
-        @Override public void seekTo(int seconds) {}
+        @Override public void seekTo(int seconds) { seeks.add(seconds); }
         @Override public void toggleVisible() {}
         @Override public void toggleNotes() {}
         @Override public void ideActivation(boolean active) {}

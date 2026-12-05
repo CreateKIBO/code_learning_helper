@@ -330,6 +330,30 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         }
     }
 
+    public void testRememberPositionWhilePlayingMovesThePlayerInsteadOfBeingOverwritten() throws Exception {
+        var panel = new CourseToolWindowPanel(getProject());
+        var previous = com.intellij.openapi.ui.TestDialogManager.setTestInputDialog(message -> "10:00");
+        try {
+            settle();
+            ((JButton) named(panel, "继续学习")).doClick();
+            settle();
+            player.sample(PlayerTestSupport.lastGeneration(host), "playing", 1_500, VIDEO, 2);
+
+            panel.rememberPositionForTests();
+            settle();
+            assertEquals(List.of(600), PlayerTestSupport.seeks(host));
+            assertEquals("已保存播放位置，播放器已跳到 10:00。", panel.statusTextForTests());
+
+            player.close();
+            settle();
+            assertEquals("the typed position survives the player's own save on close", 600,
+                    library.course(courseId).lesson(VIDEO + ":2").seconds());
+        } finally {
+            com.intellij.openapi.ui.TestDialogManager.setTestInputDialog(previous);
+            panel.dispose();
+        }
+    }
+
     public void testRemovalWarningExplainsWhatIsDeleted() {
         String warning = CourseToolWindowPanel.removalWarning("JavaWeb");
         for (String part : List.of("所有项目共享", "笔记", "字幕", "导师问答", "练习绑定", "下次打开时删除", "重新导入", "无法撤销")) {

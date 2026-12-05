@@ -833,6 +833,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         });
     }
 
+    /** The "记时间点…" item of the lesson menu; popup menus cannot be opened in headless tests. */
+    void rememberPositionForTests() {
+        rememberPosition();
+    }
+
     String statusTextForTests() {
         return status.getText();
     }
@@ -1063,8 +1068,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 });
         if (value == null) return;
         try {
-            library.recordResume(id, lessonKey, positionSeconds(value));
-            setStatus("已保存播放位置。");
+            int seconds = positionSeconds(value);
+            library.recordResume(id, lessonKey, seconds);
+            // If this lesson is playing, move the player too; its own saves would overwrite the position.
+            setStatus(player.seekPlayingLesson(id, lessonKey, seconds)
+                    ? "已保存播放位置，播放器已跳到 " + formatPosition(seconds) + "。" : "已保存播放位置。");
         } catch (IllegalStateException removed) {
             setStatus(removed.getMessage());
         }

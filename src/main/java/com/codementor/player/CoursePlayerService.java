@@ -347,6 +347,23 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         fire();
     }
 
+    /**
+     * After the learner typed a resume position for the lesson that is playing in resume mode, move the
+     * player there. Otherwise its own progress saves would overwrite the typed position within seconds.
+     * Returns false (and does nothing) when that lesson is not playing in resume mode with media control.
+     */
+    public boolean seekPlayingLesson(String courseId, String lessonId, int seconds) {
+        PlaybackTracker.Target target = tracker.target();
+        if (host == null || target == null || seconds < 0 || !host.supportsMediaControl()
+                || target.mode() != PlaybackTracker.Mode.RESUME
+                || !target.courseId().equals(courseId) || !target.lessonId().equals(lessonId)) {
+            return false;
+        }
+        tracker.movedTo(seconds, now());
+        host.seekTo(seconds);
+        return true;
+    }
+
     public void togglePlay() { command(CoursePlayerHost.Command.TOGGLE_PLAY); }
 
     public void seekBy(int seconds) {

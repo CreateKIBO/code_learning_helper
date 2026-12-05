@@ -96,6 +96,18 @@ public final class PlaybackTracker {
         lastPersisted = -1;
     }
 
+    /**
+     * The learner set the position by hand and the page was sought there. It is already saved, so the
+     * next flush must not write back the old playing position before a new sample arrives.
+     */
+    public void movedTo(int seconds, long now) {
+        if (target == null || seconds < 0) return;
+        latestSeconds = seconds;
+        latestAt = now;
+        lastPersisted = seconds;
+        lastPersistAt = now;
+    }
+
     public void end() {
         target = null;
         generation++;

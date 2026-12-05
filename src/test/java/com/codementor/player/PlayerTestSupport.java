@@ -20,6 +20,15 @@ public final class PlayerTestSupport {
                 .toList();
     }
 
+    public static List<Integer> seeks(Object host) {
+        return ((CoursePlayerServiceTest.FakeHost) host).seeks;
+    }
+
+    public static long lastGeneration(Object host) {
+        var requests = ((CoursePlayerServiceTest.FakeHost) host).requests;
+        return requests.get(requests.size() - 1).generation();
+    }
+
     public static boolean closed(Object host) {
         return ((CoursePlayerServiceTest.FakeHost) host).closed;
     }
