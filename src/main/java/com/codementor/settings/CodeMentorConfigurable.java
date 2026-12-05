@@ -212,6 +212,28 @@ public final class CodeMentorConfigurable implements Configurable {
                 model, endpoint.normalizedEndpoint());
         if (!modelError.isEmpty()) throw new ConfigurationException(modelError);
 
+        // The key is written first. If PasswordSafe refuses it, nothing else changes: a new endpoint must
+        // never be saved next to the previous provider's key, and the typed key stays for a retry.
+        char[] keyChars = apiKeyField.getPassword();
+        boolean clearKey = clearApiKeyCheckBox.isSelected();
+        boolean writeKey = keyChars.length > 0 || clearKey;
+        if (writeKey) {
+            String newKey = clearKey ? null : new String(keyChars).trim();
+            Arrays.fill(keyChars, '\0');
+            RuntimeException writeError = writeApiKey(newKey == null || newKey.isEmpty() ? null : newKey);
+            if (writeError != null) {
+                throw new ConfigurationException(
+                        "API Key 无法写入 PasswordSafe，请检查 IDE 密码存储设置。"
+                                + "本次其他设置也未保存；输入的 Key 已保留，可修正后重试。");
+            }
+            apiKeyField.setText("");
+            clearApiKeyCheckBox.setSelected(false);
+            apiKeyField.setEnabled(true);
+            testConnectionButton.setEnabled(true);
+        } else {
+            Arrays.fill(keyChars, '\0');
+        }
+
         CodeMentorSettings settings = CodeMentorSettings.getInstance();
         String previousEndpoint = settings.getApiBaseUrl();
         boolean reviewWasEnabled = settings.isReviewEnabled();
@@ -228,40 +250,8 @@ public final class CodeMentorConfigurable implements Configurable {
         modelField.setText(settings.getModel());
         syncPresetSelection();
         excludedPatternsArea.setText(settings.getExcludedFilePatterns());
-        if (!previousEndpoint.equals(settings.getApiBaseUrl())
+        if (writeKey || !previousEndpoint.equals(settings.getApiBaseUrl())
                 || (reviewWasEnabled && !settings.isReviewEnabled())) {
-            cancelOpenProjectRequests();
-        }
-
-        char[] keyChars = apiKeyField.getPassword();
-        boolean clearKey = clearApiKeyCheckBox.isSelected();
-        if (keyChars.length > 0 || clearKey) {
-            String newKey = clearKey ? null : new String(keyChars).trim();
-            AtomicReference<RuntimeException> writeError = new AtomicReference<>();
-            try {
-                ProgressManager.getInstance().run(new Task.Modal(
-                        null, "安全保存 CodeMentor API Key", false) {
-                    @Override
-                    public void run(@Nullable ProgressIndicator indicator) {
-                        try {
-                            ApiKeyStore.setApiKey(
-                                    newKey == null || newKey.isEmpty() ? null : newKey);
-                        } catch (RuntimeException error) {
-                            writeError.set(error);
-                        }
-                    }
-                });
-            } finally {
-                Arrays.fill(keyChars, '\0');
-                apiKeyField.setText("");
-                clearApiKeyCheckBox.setSelected(false);
-                apiKeyField.setEnabled(true);
-                testConnectionButton.setEnabled(true);
-            }
-            if (writeError.get() != null) {
-                throw new ConfigurationException(
-                        "API Key 无法写入 PasswordSafe，请检查 IDE 密码存储设置。");
-            }
             cancelOpenProjectRequests();
         }
         refreshApiKeyStatus();
@@ -499,6 +489,30 @@ public final class CodeMentorConfigurable implements Configurable {
     }
 
     /** Settings is modal; these callbacks only update guarded Swing components. */
+    /** PasswordSafe write; replaced in tests. */
+    private java.util.function.Consumer<String> apiKeyWriter = ApiKeyStore::setApiKey;
+
+    void setApiKeyWriterForTests(java.util.function.Consumer<String> writer) {
+        apiKeyWriter = writer;
+    }
+
+    /** Writes the key off the EDT under a modal progress; returns the failure, or null. */
+    private RuntimeException writeApiKey(String key) {
+        AtomicReference<RuntimeException> writeError = new AtomicReference<>();
+        java.util.function.Consumer<String> writer = apiKeyWriter;
+        ProgressManager.getInstance().run(new Task.Modal(null, "安全保存 CodeMentor API Key", false) {
+            @Override
+            public void run(@Nullable ProgressIndicator indicator) {
+                try {
+                    writer.accept(key);
+                } catch (RuntimeException error) {
+                    writeError.set(error);
+                }
+            }
+        });
+        return writeError.get();
+    }
+
     static void invokeOnSettingsUi(Runnable runnable) {
         ApplicationManager.getApplication().invokeLater(runnable, ModalityState.any());
     }
