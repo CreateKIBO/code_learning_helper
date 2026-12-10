@@ -121,7 +121,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JPanel playerRow = new JPanel(new BorderLayout(6, 0));
     private final JPanel resumeBanner = new JPanel(new BorderLayout(6, 0));
     private final JBLabel resumeText = new JBLabel();
-    private final JBTextArea conversation = readOnlyText();
+    /** Chat-style Q&A: learner bubbles on the right, tutor answers on the left, 「导师划线」 while waiting. */
+    private final ChatTranscriptPanel conversation = new ChatTranscriptPanel();
     private final JBTextArea assessment = readOnlyText();
     private final JBTextArea subtitlesView = readOnlyText();
     private final JBTextArea notesEditor = new JBTextArea();
@@ -165,7 +166,6 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private List<String> renderedCourseKeys = List.of();
     private String renderedLessonsCourseId = "";
     private List<String> renderedLessonLabels = List.of();
-    private String renderedConversation;
     private String renderedSubtitles;
     private String renderedAssessment;
     private Map<String, Long> lastPrunedTombstones = Map.of();
@@ -266,7 +266,10 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         top.add(playerRow);
         add(top, BorderLayout.NORTH);
 
-        details.addTab("问答", new JBScrollPane(conversation));
+        JBScrollPane conversationScroll = new JBScrollPane(conversation);
+        conversationScroll.setBorder(JBUI.Borders.empty());
+        conversationScroll.getViewport().setBackground(JBColor.PanelBackground);
+        details.addTab("问答", conversationScroll);
         details.addTab("笔记", notesPanel());
         details.addTab("字幕", new JBScrollPane(subtitlesView));
         JPanel result = new JPanel(new BorderLayout(0, JBUI.scale(4)));
@@ -288,14 +291,14 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
         question.setLineWrap(true);
         question.setWrapStyleWord(true);
-        question.setBorder(JBUI.Borders.empty(6, 8));
+        question.setBorder(JBUI.Borders.empty(2, 4));
         question.getEmptyText().setText("输入问题，Ctrl+Enter 发送…");
         question.getAccessibleContext().setAccessibleName("向跟课导师提问");
         question.registerKeyboardAction(event -> ask(),
                 KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, KeyEvent.CTRL_DOWN_MASK), JComponent.WHEN_FOCUSED);
         JPanel composer = new JPanel(new BorderLayout(0, JBUI.scale(4)));
         composer.setBorder(JBUI.Borders.emptyTop(2));
-        composer.add(new JBScrollPane(question), BorderLayout.NORTH);
+        composer.add(new RoundedInputPanel(question), BorderLayout.NORTH);
         JPanel questionActions = new JPanel(new BorderLayout(JBUI.scale(4), 0));
         attachCode.setFont(JBUI.Fonts.smallFont());
         questionActions.add(attachCode, BorderLayout.CENTER);
@@ -447,6 +450,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             String draft = questionDrafts.remove(draftKey());
             question.setText(draft == null ? "" : draft);
             content = null;
+            conversation.hideWaiting();
             details.setSelectedIndex(0);
             setStatus(id.isEmpty() ? "点上方「添加」导入 B 站或本地视频课程。" : "");
             loadContent();
@@ -485,8 +489,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         if (lesson == null) {
             progress.setText("尚未添加课程");
             progressBar.setVisible(false);
-            setTextIfChanged(conversation, "点上方「添加」粘贴 B 站链接，或直接导入本地视频文件夹。", false,
-                    renderedConversation, v -> renderedConversation = v);
+            conversation.showPlaceholder("点上方「添加」粘贴 B 站链接，或直接导入本地视频文件夹。");
             setTextIfChanged(assessment, "", false, renderedAssessment, v -> renderedAssessment = v);
             setTextIfChanged(subtitlesView, "", false, renderedSubtitles, v -> renderedSubtitles = v);
             question.setToolTipText("添加课节后即可提问");
@@ -507,18 +510,14 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                     ? "选择本地 .srt 或 .vtt 字幕文件导入本集" : "尝试读取本集 B 站公开字幕");
             openPractice.setToolTipText(exercise.practicePath() + " " + exercise.practiceName());
             if (content == null) {
-                setTextIfChanged(conversation, "正在加载本集笔记与字幕…", false,
-                        renderedConversation, v -> renderedConversation = v);
+                conversation.showPlaceholder("正在加载本集笔记与字幕…");
                 setTextIfChanged(subtitlesView, "", false, renderedSubtitles, v -> renderedSubtitles = v);
             } else {
-                StringBuilder transcript = new StringBuilder();
-                for (LessonContent.ExchangeView turn : content.conversation()) {
-                    transcript.append("我  ").append(turn.question()).append("\n\n")
-                            .append("导师  ").append(turn.answer()).append("\n\n");
+                if (content.conversation().isEmpty()) {
+                    conversation.showPlaceholder(draftKey(), "有不懂的地方可以直接问，也可以在编辑器里选中代码一起发。");
+                } else {
+                    conversation.showExchanges(draftKey(), content.conversation());
                 }
-                String convText = transcript.isEmpty() ? "有不懂的地方可以直接问，也可以在编辑器里选中代码一起发。" : transcript.toString();
-                setTextIfChanged(conversation, convText, !transcript.isEmpty(),
-                        renderedConversation, v -> renderedConversation = v);
                 String subText = content.subtitles().isBlank()
                         ? "本集还没有字幕，点上方「" + (lesson.isLocal() ? "导入字幕" : "读取字幕") + "」获取。"
                         : content.subtitles();
@@ -1387,6 +1386,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             return;
         }
         String operationId = begin("思考中…");
+        if (task == Task.QUESTION) {
+            // 「导师划线」 at the end of the Q&A, where the tutor's reply will appear.
+            details.setSelectedIndex(0);
+            conversation.showWaiting("思考中…");
+        }
         pending = CodeMentorService.getInstance().getCourseModelClient().tutorCourse(
                 config, request, operationId,
                 () -> !disposed && (capture == null || !capture.changed()) && guard.evaluate(config, context).allowed(),
@@ -1487,6 +1491,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private void complete(String id, Runnable action) {
         if (disposed || !id.equals(operation)) return;
+        conversation.hideWaiting();
         operation = null;
         pending = null;
         // A finished step must not keep saying "正在…": clear its own message unless something replaced it.
@@ -1499,6 +1504,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private void cancelCurrent() {
         operation = null;
+        conversation.hideWaiting();
         if (pending != null) pending.cancel();
         pending = null;
         if (!disposed) {
@@ -1520,13 +1526,12 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         content = null;
         renderedCourseKeys = List.of();
         renderedLessonLabels = List.of();
-        renderedConversation = null;
         renderedSubtitles = null;
         renderedAssessment = null;
         applyingNotes = true;
         try {
             notesEditor.setText("");
-            conversation.setText("");
+            conversation.dispose();
             subtitlesView.setText("");
             assessment.setText("");
         } finally {

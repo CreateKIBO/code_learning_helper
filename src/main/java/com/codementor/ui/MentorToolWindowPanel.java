@@ -436,13 +436,16 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         ReviewMode mode = currentMode(session);
         JPanel panel = new JPanel(new BorderLayout(8, 8));
         panel.setBorder(new EmptyBorder(18, 14, 18, 14));
-        JBLabel title = new JBLabel(
+        JBLabel titleText = new JBLabel(
                 mode == ReviewMode.NEXT_STEP ? "导师正在规划下一步…"
-                        : mode == ReviewMode.EXPLAIN ? "导师正在组织解释…" : "导师正在分析代码…",
-                AllIcons.General.Information,
-                SwingConstants.LEFT);
-        title.setFont(title.getFont().deriveFont(Font.BOLD));
-        title.setForeground(JBColor.BLUE);
+                        : mode == ReviewMode.EXPLAIN ? "导师正在组织解释…" : "导师正在分析代码…");
+        titleText.setFont(titleText.getFont().deriveFont(Font.BOLD));
+        titleText.setForeground(JBColor.BLUE);
+        // 「导师划线」 instead of an info icon; it stops by itself when this hint is replaced or hidden.
+        JPanel title = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        title.setOpaque(false);
+        title.add(new MentorTraceIndicator(), BorderLayout.WEST);
+        title.add(titleText, BorderLayout.CENTER);
         JBTextArea detail = MentorUi.text(
                 "正在等模型回复，内容多时可能需要几十秒，随时可以取消。");
         detail.setForeground(JBColor.GRAY);
