@@ -2,6 +2,7 @@ package com.codementor.ui;
 
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBScrollPane;
+import com.intellij.ui.scale.JBUIScale;
 import com.intellij.util.ui.JBUI;
 
 import javax.swing.JComponent;
@@ -54,7 +55,7 @@ final class RoundedInputPanel extends JPanel {
         try {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int arc = JBUI.scale(12);
-            float stroke = focused ? Math.max(1f, JBUI.scale(1.5f)) : Math.max(1f, JBUI.scale(1f));
+            float stroke = focused ? Math.max(1f, JBUIScale.scale(1.5f)) : Math.max(1f, JBUIScale.scale(1f));
             int inset = (int) Math.ceil(stroke / 2);
             int w = getWidth() - inset * 2 - 1;
             int h = getHeight() - inset * 2 - 1;

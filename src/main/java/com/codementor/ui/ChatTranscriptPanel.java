@@ -1,6 +1,8 @@
 package com.codementor.ui;
 
 import com.codementor.course.LessonContent;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBTextArea;
@@ -10,13 +12,13 @@ import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
-import javax.swing.SwingUtilities;
 import javax.swing.Timer;
 import java.awt.AlphaComposite;
 import java.awt.Color;
 import java.awt.Component;
 import java.awt.Container;
 import java.awt.Dimension;
+import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
@@ -54,8 +56,8 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
     private final boolean motion;
     private final List<Timer> fades = new ArrayList<>();
     private String renderedKey;
-    private List<String> renderedIds = List.of();
-    private List<String> renderedTexts = List.of();
+    /** What is on screen; compared without building strings, since refreshes come with every notes autosave. */
+    private List<LessonContent.ExchangeView> rendered = List.of();
     private String renderedPlaceholder;
     private Row waiting;
 
@@ -87,11 +89,10 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
      * fades in like any later one.
      */
     void showPlaceholder(String key, String text) {
-        if (Objects.equals(renderedPlaceholder, text) && Objects.equals(renderedKey, key) && renderedIds.isEmpty()) return;
+        if (Objects.equals(renderedPlaceholder, text) && Objects.equals(renderedKey, key) && rendered.isEmpty()) return;
         removeMessages();
         renderedKey = key;
-        renderedIds = List.of();
-        renderedTexts = List.of();
+        rendered = List.of();
         renderedPlaceholder = text;
         add(new PlaceholderRow(text), messageInsertIndex());
         revalidate();
@@ -103,38 +104,48 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
      * without motion, while turns appended to the same lesson fade in and rise into place.
      */
     void showExchanges(String key, List<LessonContent.ExchangeView> exchanges) {
-        List<String> ids = new ArrayList<>(exchanges.size());
-        List<String> texts = new ArrayList<>(exchanges.size());
-        for (LessonContent.ExchangeView turn : exchanges) {
-            ids.add(turn.id());
-            texts.add(turn.question() + "\u0000" + turn.answer());
-        }
-        if (Objects.equals(key, renderedKey) && ids.equals(renderedIds) && texts.equals(renderedTexts)
-                && renderedPlaceholder == null) {
+        boolean sameLesson = key != null && Objects.equals(key, renderedKey);
+        boolean showingMessages = sameLesson && renderedPlaceholder == null;
+        // Unchanged: no allocation, no relayout (this runs on every notes autosave of the lesson).
+        if (showingMessages && exchanges.equals(rendered)) return;
+        // New turns appended to the same lesson (the usual case): add only those rows.
+        if (showingMessages && exchanges.size() > rendered.size()
+                && exchanges.subList(0, rendered.size()).equals(rendered)) {
+            int index = messageInsertIndex();
+            for (LessonContent.ExchangeView turn : exchanges.subList(rendered.size(), exchanges.size())) {
+                index = addTurn(turn, index, true);
+            }
+            rendered = List.copyOf(exchanges);
+            revalidate();
+            repaint();
+            scrollToEnd();
             return;
         }
-        boolean sameLesson = key != null && Objects.equals(key, renderedKey);
-        Set<String> known = sameLesson ? new HashSet<>(renderedIds) : Set.of();
+        Set<String> known = new HashSet<>();
+        if (sameLesson) for (LessonContent.ExchangeView turn : rendered) known.add(turn.id());
         removeMessages();
         renderedKey = key;
-        renderedIds = List.copyOf(ids);
-        renderedTexts = List.copyOf(texts);
+        rendered = List.copyOf(exchanges);
         renderedPlaceholder = null;
         int index = 0;
         for (LessonContent.ExchangeView turn : exchanges) {
-            boolean fresh = sameLesson && !known.contains(turn.id());
-            Row user = new MessageRow(true, turn.question());
-            Row tutor = new MessageRow(false, turn.answer());
-            add(user, index++);
-            add(tutor, index++);
-            if (fresh) {
-                fadeIn(user);
-                fadeIn(tutor);
-            }
+            index = addTurn(turn, index, sameLesson && !known.contains(turn.id()));
         }
         revalidate();
         repaint();
         scrollToEnd();
+    }
+
+    private int addTurn(LessonContent.ExchangeView turn, int index, boolean fresh) {
+        Row user = new MessageRow(true, turn.question());
+        Row tutor = new MessageRow(false, turn.answer());
+        add(user, index++);
+        add(tutor, index++);
+        if (fresh) {
+            fadeIn(user);
+            fadeIn(tutor);
+        }
+        return index;
     }
 
     /** Shows 「导师划线」 with {@code label} at the end, where the tutor's next reply will appear. */
@@ -177,8 +188,7 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
         waiting = null;
         removeAll();
         renderedKey = null;
-        renderedIds = List.of();
-        renderedTexts = List.of();
+        rendered = List.of();
         renderedPlaceholder = null;
     }
 
@@ -251,13 +261,14 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
         timer.start();
     }
 
+    /** After the pending layout; through the IDE queue (raw Swing queues lose modality/locks since 2025.1). */
     private void scrollToEnd() {
-        SwingUtilities.invokeLater(() -> {
+        ApplicationManager.getApplication().invokeLater(() -> {
             if (getComponentCount() == 0 || !isDisplayable()) return;
             Component last = getComponent(getComponentCount() - 1);
             Rectangle bounds = last.getBounds();
             scrollRectToVisible(new Rectangle(0, bounds.y, 1, bounds.height + getInsets().bottom));
-        });
+        }, ModalityState.any(), ignored -> !isDisplayable());
     }
 
     // ------------------------------------------------------------------ Scrollable
@@ -287,14 +298,36 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
     abstract static class Row extends JPanel {
         float alpha = 1f;
         int rise;
+        private int cachedWidth = -1;
+        private int cachedHeight;
+        private Font cachedFont;
 
         Row() {
             super(null);
             setOpaque(false);
         }
 
-        /** Height this row needs at {@code width}. */
-        abstract int heightFor(int width);
+        /**
+         * Height this row needs at {@code width}. Measuring wrapped text is costly and layout asks several
+         * times per pass (and on every resize step), so the result is kept per width and font.
+         */
+        final int heightFor(int width) {
+            Font font = getFont();
+            if (width != cachedWidth || font != cachedFont) {
+                cachedHeight = computeHeight(width);
+                cachedWidth = width;
+                cachedFont = font;
+            }
+            return cachedHeight;
+        }
+
+        abstract int computeHeight(int width);
+
+        @Override
+        public void updateUI() {
+            super.updateUI();
+            cachedWidth = -1;
+        }
 
         @Override
         public void paint(Graphics graphics) {
@@ -370,7 +403,7 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
         }
 
         @Override
-        int heightFor(int width) {
+        int computeHeight(int width) {
             int body = textHeight(text, textWidth(width));
             return user ? body + padY() * 2 : body + JBUI.scale(2);
         }
@@ -379,7 +412,7 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
         public void doLayout() {
             int width = getWidth();
             int inner = textWidth(width);
-            int body = textHeight(text, inner);
+            int body = heightFor(width) - (user ? padY() * 2 : JBUI.scale(2));
             if (user) {
                 int bubble = inner + padX() * 2;
                 text.setBounds(width - bubble + padX(), padY(), inner, body);
@@ -447,7 +480,7 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
         }
 
         @Override
-        int heightFor(int width) {
+        int computeHeight(int width) {
             return Math.max(indicator.getPreferredSize().height, label.getPreferredSize().height) + JBUI.scale(4);
         }
 
@@ -472,10 +505,10 @@ final class ChatTranscriptPanel extends JPanel implements Scrollable {
         }
 
         @Override
-        int heightFor(int width) { return textHeight(text, width); }
+        int computeHeight(int width) { return textHeight(text, width); }
 
         @Override
-        public void doLayout() { text.setBounds(0, 0, getWidth(), textHeight(text, getWidth())); }
+        public void doLayout() { text.setBounds(0, 0, getWidth(), heightFor(getWidth())); }
     }
 
     /** Stacks rows top to bottom at the full content width; each row decides its own height. */

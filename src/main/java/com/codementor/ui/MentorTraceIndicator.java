@@ -2,6 +2,7 @@ package com.codementor.ui;
 
 import com.intellij.ide.ui.UISettings;
 import com.intellij.ui.JBColor;
+import com.intellij.ui.scale.JBUIScale;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.accessibility.ScreenReader;
 
@@ -123,7 +124,7 @@ final class MentorTraceIndicator extends JComponent {
             g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
             int width = getWidth();
             int height = getHeight();
-            float stroke = Math.max(1f, JBUI.scale(1.5f));
+            float stroke = Math.max(1f, JBUIScale.scale(1.5f));
             int left = JBUI.scale(2);
             int full = Math.max(1, width - left - JBUI.scale(2));
             int gap = Math.max(JBUI.scale(4), height / 4);
@@ -146,7 +147,7 @@ final class MentorTraceIndicator extends JComponent {
                 }
             }
             g.setColor(MentorUi.ACCENT);
-            g.setStroke(new BasicStroke(Math.max(1f, JBUI.scale(1.6f)), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            g.setStroke(new BasicStroke(Math.max(1f, JBUIScale.scale(1.6f)), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
             int caretTop = Math.max(1, top - JBUI.scale(3));
             int caretBottom = Math.min(height - 1, top + gap * (LINES.length - 1) + JBUI.scale(4));
             g.drawLine(caretX, caretTop, caretX, caretBottom);
