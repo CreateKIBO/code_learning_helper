@@ -60,6 +60,9 @@ public final class CourseLibraryCore {
         default void catalogChanged() {}
 
         default void contentChanged(Snapshot snapshot) {}
+
+        /** The question memory of {@code courseId} was read, rebuilt or gained a question. */
+        default void memoryChanged(String courseId) {}
     }
 
     /** A notes/material change accepted in memory; {@code durable} completes after the files are replaced. */
@@ -68,6 +71,8 @@ public final class CourseLibraryCore {
     private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().setPrettyPrinting().create();
     /** Keeps hot lessons in memory while bounding subtitle/note heap usage across large courses. */
     static final int MAX_CACHED_CONTENTS = 24;
+    /** Courses whose question memory stays in memory; each holds at most {@link CourseQuestionMemory#MAX_ENTRIES}. */
+    static final int MAX_CACHED_MEMORIES = 8;
 
     private final Object lock = new Object();
     private final CourseStore store;
@@ -80,6 +85,11 @@ public final class CourseLibraryCore {
     private final Map<String, LessonContent> contents = new LinkedHashMap<>(32, 0.75f, true);
     private final Map<String, CompletableFuture<Snapshot>> loading = new HashMap<>();
     private final AtomicBoolean catalogNotifyScheduled = new AtomicBoolean();
+    /** Question memory per course ID. Guarded by lock. */
+    private final Map<String, CourseQuestionMemory.Data> memories = new LinkedHashMap<>(16, 0.75f, true);
+    private final Map<String, CompletableFuture<CourseQuestionMemory.View>> memoryLoading = new HashMap<>();
+    /** Courses whose memory file is behind the memory held here (a write failed); {@link #flush} retries. */
+    private final Set<String> memoryUnsaved = new HashSet<>();
 
     // Guarded by lock.
     private Catalog catalog = new Catalog();
@@ -88,6 +98,8 @@ public final class CourseLibraryCore {
     /** Set when the last catalogue write failed; {@link #flush} writes it again. */
     private boolean catalogUnsaved;
     private long removals;
+    /** Questions appended in this session; a rebuild that raced one reads the conversations again. */
+    private long questionsAsked;
 
     public CourseLibraryCore(Path root, Executor io, Executor notifier, LongSupplier clock, Consumer<Throwable> errors) {
         this(new CourseStore(root), io, notifier, clock, errors);
@@ -184,6 +196,7 @@ public final class CourseLibraryCore {
         List<Pending> pending = new ArrayList<>();
         String catalogJson = null;
         long catalogSeq = 0;
+        List<String> memoryPending;
         synchronized (lock) {
             for (var entry : contents.entrySet()) {
                 LessonContent content = entry.getValue();
@@ -198,7 +211,10 @@ public final class CourseLibraryCore {
                 catalogSeq = ++sequence;
                 latestCatalogSequence = catalogSeq;
             }
+            memoryUnsaved.removeIf(courseId -> find(courseId) == null || !memories.containsKey(courseId));
+            memoryPending = List.copyOf(memoryUnsaved);
         }
+        for (String courseId : memoryPending) writeMemoryNow(courseId);
         for (Pending item : pending) {
             try {
                 for (var file : item.files().entrySet()) store.write(file.getKey(), file.getValue(), item.seq());
@@ -387,6 +403,9 @@ public final class CourseLibraryCore {
             }
             String prefix = courseId + "\u0000";
             contents.keySet().removeIf(key -> key.startsWith(prefix));
+            // The memory file sits in the course directory and is deleted with it below.
+            memories.remove(courseId);
+            memoryUnsaved.remove(courseId);
             removals++;
             writeCatalog();
             io.execute(() -> {
@@ -647,12 +666,19 @@ public final class CourseLibraryCore {
         });
     }
 
+    /**
+     * Adds a question and its answer to the lesson's conversation and the same question to the course's
+     * question memory. The memory is read first, so the question is counted exactly once.
+     */
     public CompletableFuture<Accepted> appendExchange(String courseId, String lessonId, String question,
                                                        String answer, String origin) {
-        return mutateContent(courseId, lessonId, content -> {
-            content.conversation.add(new Exchange(UUID.randomUUID().toString(), question, answer, origin, clock.getAsLong()));
-            return EnumSet.of(Part.CONVERSATION);
-        });
+        return questionMemory(courseId).handle((view, error) -> null).thenCompose(ignored ->
+                mutateContent(courseId, lessonId, content -> {
+                    long at = clock.getAsLong();
+                    content.conversation.add(new Exchange(UUID.randomUUID().toString(), question, answer, origin, at));
+                    recordQuestionLocked(courseId, lessonId, question, at);
+                    return EnumSet.of(Part.CONVERSATION);
+                }));
     }
 
     /** Makes a preserved version current; the replaced text is kept as a version in its place. */
@@ -769,6 +795,202 @@ public final class CourseLibraryCore {
         return files;
     }
 
+    // ------------------------------------------------------------------ course question memory
+
+    /** The course's question memory if it has been read in this session, otherwise {@code null}. */
+    public CourseQuestionMemory.View cachedQuestionMemory(String courseId) {
+        synchronized (lock) {
+            CourseQuestionMemory.Data data = memories.get(courseId);
+            return data == null ? null : CourseQuestionMemory.view(courseId, data);
+        }
+    }
+
+    /**
+     * Reads the course's question memory on the storage thread, building it from the lessons' conversations
+     * when the file is missing or unreadable. Completes immediately when it is cached.
+     */
+    public CompletableFuture<CourseQuestionMemory.View> questionMemory(String courseId) {
+        synchronized (lock) {
+            CourseQuestionMemory.Data cached = memories.get(courseId);
+            if (cached != null) return CompletableFuture.completedFuture(CourseQuestionMemory.view(courseId, cached));
+            CompletableFuture<CourseQuestionMemory.View> pending = memoryLoading.get(courseId);
+            if (pending != null) return pending;
+            if (find(courseId) == null) return CompletableFuture.failedFuture(new IllegalStateException("这门课程已从课程库移除。"));
+            CompletableFuture<CourseQuestionMemory.View> future = new CompletableFuture<>();
+            memoryLoading.put(courseId, future);
+            io.execute(() -> loadMemory(courseId, false, future));
+            return future;
+        }
+    }
+
+    /** Builds the course's question memory again from all of its lessons' conversations. */
+    public CompletableFuture<CourseQuestionMemory.View> rebuildQuestionMemory(String courseId) {
+        synchronized (lock) {
+            if (find(courseId) == null) return CompletableFuture.failedFuture(new IllegalStateException("这门课程已从课程库移除。"));
+        }
+        CompletableFuture<CourseQuestionMemory.View> future = new CompletableFuture<>();
+        io.execute(() -> loadMemory(courseId, true, future));
+        return future;
+    }
+
+    /** Storage thread only. */
+    private void loadMemory(String courseId, boolean rebuild, CompletableFuture<CourseQuestionMemory.View> future) {
+        try {
+            CourseQuestionMemory.Data data = rebuild ? null : readMemory(courseId);
+            boolean built = data == null;
+            for (int attempt = 0; ; attempt++) {
+                long mark;
+                synchronized (lock) {
+                    mark = questionsAsked;
+                }
+                if (built) data = buildMemory(courseId);
+                CourseQuestionMemory.View view = null;
+                synchronized (lock) {
+                    // A question asked while the conversations were being read may be missing: read them again.
+                    if (built && data != null && mark != questionsAsked && attempt < 2) continue;
+                    memoryLoading.remove(courseId, future);
+                    if (data != null && find(courseId) != null) {
+                        memories.put(courseId, data);
+                        while (memories.size() > MAX_CACHED_MEMORIES) {
+                            String eldest = memories.keySet().iterator().next();
+                            memories.remove(eldest);
+                            // Its file is behind; let the next read rebuild it instead of trusting it.
+                            if (memoryUnsaved.remove(eldest)) io.execute(() -> deleteMemoryFile(eldest));
+                        }
+                        if (built) memoryUnsaved.add(courseId);
+                        view = CourseQuestionMemory.view(courseId, data);
+                    }
+                }
+                // Completed outside the lock: dependent stages (a pending question) take it themselves.
+                if (view == null) {
+                    future.completeExceptionally(new IllegalStateException("这门课程已从课程库移除。"));
+                    return;
+                }
+                if (built) writeMemoryNow(courseId);
+                future.complete(view);
+                notifier.execute(() -> listeners.forEach(listener -> listener.memoryChanged(courseId)));
+                return;
+            }
+        } catch (Throwable error) {
+            synchronized (lock) {
+                memoryLoading.remove(courseId, future);
+            }
+            errors.accept(error);
+            future.completeExceptionally(error);
+        }
+    }
+
+    /** Storage thread only. {@code null} when there is no usable file, so the memory is built instead. */
+    private CourseQuestionMemory.Data readMemory(String courseId) throws IOException {
+        String text = store.read(store.courseFile(courseId, CourseQuestionMemory.FILE));
+        if (text == null) return null;
+        try {
+            CourseQuestionMemory.Data data = GSON.fromJson(text, CourseQuestionMemory.Data.class);
+            if (data == null || data.version != CourseQuestionMemory.VERSION) return null;
+            data.normalize();
+            return data;
+        } catch (JsonParseException | IllegalStateException unreadable) {
+            // Derived from the conversations, which are intact; rebuilding replaces the damaged copy.
+            errors.accept(new IOException("Question memory was unreadable and is rebuilt", unreadable));
+            return null;
+        }
+    }
+
+    /**
+     * Storage thread only. Every question in the course's conversations, oldest first; lessons held in memory
+     * are taken from there (their latest questions may not be on disk yet). {@code null} if the course is gone.
+     */
+    private CourseQuestionMemory.Data buildMemory(String courseId) throws IOException {
+        record Asked(String lessonId, String question, long at) {}
+        List<String> lessonIds = new ArrayList<>();
+        Map<String, List<Exchange>> held = new HashMap<>();
+        synchronized (lock) {
+            Course course = find(courseId);
+            if (course == null) return null;
+            for (Lesson lesson : course.lessons) {
+                lessonIds.add(lesson.id());
+                LessonContent content = contents.get(key(courseId, lesson.id()));
+                if (content != null) held.put(lesson.id(), List.copyOf(content.conversation));
+            }
+        }
+        List<Asked> asked = new ArrayList<>();
+        for (String lessonId : lessonIds) {
+            List<Exchange> conversation = held.get(lessonId);
+            if (conversation == null) conversation = readConversation(courseId, lessonId);
+            for (Exchange exchange : conversation) asked.add(new Asked(lessonId, exchange.question, exchange.at));
+        }
+        asked.sort(java.util.Comparator.comparingLong(Asked::at));
+        CourseQuestionMemory.Data data = new CourseQuestionMemory.Data();
+        for (Asked item : asked) CourseQuestionMemory.record(data, item.lessonId(), item.question(), item.at());
+        return data;
+    }
+
+    /** Storage thread only. An unreadable file is left for {@link #content} to report and set aside. */
+    private List<Exchange> readConversation(String courseId, String lessonId) throws IOException {
+        String text = store.read(store.lessonFile(courseId, lessonId, CourseStore.CONVERSATION));
+        if (text == null) return List.of();
+        try {
+            return LessonContent.normalizeConversation(GSON.fromJson(text, new TypeToken<List<Exchange>>() {}.getType()));
+        } catch (JsonParseException | IllegalStateException unreadable) {
+            return List.of();
+        }
+    }
+
+    /** Must hold the lock. Counts the question in the course's memory and saves the memory after it. */
+    private void recordQuestionLocked(String courseId, String lessonId, String question, long at) {
+        questionsAsked++;
+        CourseQuestionMemory.Data data = memories.get(courseId);
+        if (data == null) {
+            // Not readable right now: the file no longer matches the conversations, so rebuild it next time.
+            io.execute(() -> deleteMemoryFile(courseId));
+            return;
+        }
+        CourseQuestionMemory.record(data, lessonId, question, at);
+        memoryUnsaved.add(courseId);
+        io.execute(() -> writeMemoryNow(courseId));
+        notifier.execute(() -> listeners.forEach(listener -> listener.memoryChanged(courseId)));
+    }
+
+    /** Storage thread only. Writes the memory held for the course; a removed course is never written again. */
+    private void writeMemoryNow(String courseId) {
+        String json;
+        long seq;
+        synchronized (lock) {
+            CourseQuestionMemory.Data data = memories.get(courseId);
+            if (data == null || find(courseId) == null || !memoryUnsaved.contains(courseId)) return;
+            json = GSON.toJson(data);
+            seq = ++sequence;
+            memoryUnsaved.remove(courseId);
+        }
+        try {
+            store.write(store.courseFile(courseId, CourseQuestionMemory.FILE), json, seq);
+        } catch (Throwable error) {
+            synchronized (lock) {
+                if (memories.containsKey(courseId) && find(courseId) != null) memoryUnsaved.add(courseId);
+            }
+            errors.accept(error);
+        }
+    }
+
+    /** Storage thread only. Drops the course's memory so the next read rebuilds it from the conversations. */
+    private void forgetMemory(String courseId) {
+        synchronized (lock) {
+            memories.remove(courseId);
+            memoryUnsaved.remove(courseId);
+        }
+        deleteMemoryFile(courseId);
+        notifier.execute(() -> listeners.forEach(listener -> listener.memoryChanged(courseId)));
+    }
+
+    /** Storage thread only. */
+    private void deleteMemoryFile(String courseId) {
+        try {
+            store.delete(store.courseFile(courseId, CourseQuestionMemory.FILE));
+        } catch (IOException error) {
+            errors.accept(error);
+        }
+    }
+
     // ------------------------------------------------------------------ legacy migration
 
     /**
@@ -868,6 +1090,8 @@ public final class CourseLibraryCore {
                 throw error;
             }
             fireCatalog();
+            // Merged legacy questions are not in these courses' memory yet; rebuild it when next read.
+            for (String courseId : migrated) forgetMemory(courseId);
             synchronized (lock) {
                 for (String courseId : migrated) {
                     Course course = find(courseId);

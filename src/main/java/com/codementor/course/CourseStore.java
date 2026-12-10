@@ -74,6 +74,17 @@ final class CourseStore {
         return root.resolve(CourseIds.courseKey(courseId));
     }
 
+    /** A course-level file (the question memory) next to the course's lesson directories. */
+    Path courseFile(String courseId, String name) {
+        return courseDir(courseId).resolve(name);
+    }
+
+    /** Deletes a derived file so it is rebuilt from its sources; a later write with any sequence may recreate it. */
+    void delete(Path file) throws IOException {
+        Files.deleteIfExists(file);
+        written.remove(file);
+    }
+
     Path lessonFile(String courseId, String lessonId, String name) {
         return courseDir(courseId).resolve(CourseIds.lessonKey(lessonId)).resolve(name);
     }

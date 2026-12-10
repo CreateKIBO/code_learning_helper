@@ -25,7 +25,21 @@ public final class CourseTutor {
      * the Java context comes only from the requesting project.
      */
     public record Material(String lessonTitle, String notes, String subtitles,
-                           List<LessonContent.ExchangeView> conversation, String selfTest) {}
+                           List<LessonContent.ExchangeView> conversation, String selfTest,
+                           List<MemoryHint> memory) {
+        /** Without the course's question memory (not read yet, or not a question). */
+        public Material(String lessonTitle, String notes, String subtitles,
+                        List<LessonContent.ExchangeView> conversation, String selfTest) {
+            this(lessonTitle, notes, subtitles, conversation, selfTest, null);
+        }
+    }
+
+    /**
+     * One entry of the course's question memory related to the question being asked: an earlier question,
+     * how often it was asked, in which lessons, and whether it is the same question again.
+     */
+    public record MemoryHint(String question, int timesAsked, List<String> lessons, boolean needsPractice,
+                             boolean sameAsCurrent) {}
 
     public static Request request(Task task, Material lesson, ReviewContext context, String input) {
         JsonObject data = new JsonObject();
@@ -50,10 +64,33 @@ public final class CourseTutor {
                 recent.add(turn);
             }
             data.add("recent_questions", recent);
+            // Course-wide supplement to the lesson's recent turns: only the few related entries, never the whole memory.
+            if (lesson.memory() != null) data.add("course_memory", courseMemory(lesson.memory()));
         }
         if (task == Task.SELF_TEST) data.addProperty("self_test", masked(lesson.selfTest(), 900));
         data.addProperty("input", masked(input, 2_000));
         return new Request(task, data.toString(), code, notes + "\n\n" + subtitles);
+    }
+
+    private static JsonObject courseMemory(List<MemoryHint> hints) {
+        JsonObject memory = new JsonObject();
+        JsonArray related = new JsonArray();
+        boolean askedBefore = false;
+        for (MemoryHint hint : hints.subList(0, Math.min(hints.size(), CourseQuestionMemory.MAX_HINTS))) {
+            askedBefore |= hint.sameAsCurrent();
+            JsonObject item = new JsonObject();
+            item.addProperty("question", masked(hint.question(), 200));
+            item.addProperty("times_asked", hint.timesAsked());
+            JsonArray lessons = new JsonArray();
+            for (String lesson : hint.lessons().subList(0, Math.min(hint.lessons().size(), 3))) lessons.add(masked(lesson, 80));
+            item.add("lessons", lessons);
+            item.addProperty("needs_practice", hint.needsPractice());
+            item.addProperty("same_as_current", hint.sameAsCurrent());
+            related.add(item);
+        }
+        memory.addProperty("asked_before", askedBefore);
+        memory.add("related", related);
+        return memory;
     }
 
     public static String instructions(Task task) {
@@ -67,6 +104,9 @@ public final class CourseTutor {
             case QUESTION -> """
                     格式 {"answer":"..."}。先简短直答，再在有帮助时用当前代码里的值走一遍。
                     优先给一条提示，避免代写完整练习。引用课程时间点时只能用字幕原有的时间点。
+                    course_memory 是这门课以前提问的归纳，只用来调整讲法。asked_before 为 true 或相关条目
+                    needs_practice 为 true 时，先用一句话点明以前问过，再换一个角度讲，并给一个很小的练习巩固。
+                    不要编造记录里没有的提问。
                     """;
             case ASSESSMENT -> """
                     从课程材料选取 1 到 4 个能观察的目标。每个目标输出原样连续的 source_quote，

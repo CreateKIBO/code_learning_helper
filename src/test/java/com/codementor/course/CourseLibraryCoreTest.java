@@ -196,7 +196,8 @@ class CourseLibraryCoreTest {
                 assertTrue(file.normalize().startsWith(root), file.toString());
                 if (!file.equals(root)) {
                     String name = file.getFileName().toString();
-                    assertTrue(name.matches("catalog\\.json|notes\\.md|subtitles\\.txt|conversation\\.json|versions\\.json")
+                    assertTrue(name.matches("catalog\\.json|notes\\.md|subtitles\\.txt|conversation\\.json|versions\\.json"
+                            + "|question-memory\\.json")
                             || CourseIds.isStorageKey(name), name);
                 }
             }
