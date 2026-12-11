@@ -72,6 +72,21 @@ public final class CourseIds {
         }
     }
 
+    /**
+     * Fingerprint of the shared material plus the handouts that cover the lesson. Without handouts
+     * ({@code handoutHash} empty) it is exactly {@link #materialHash(String, String)}, so existing reports stay valid.
+     */
+    public static String materialHash(String notes, String subtitles, String handoutHash) {
+        return withHandouts(materialHash(notes, subtitles), handoutHash);
+    }
+
+    /** Combines a stored notes/subtitles fingerprint with the lesson's handout fingerprint. */
+    public static String withHandouts(String materialHash, String handoutHash) {
+        String base = materialHash == null ? "" : materialHash;
+        if (handoutHash == null || handoutHash.isEmpty()) return base;
+        return digest("material+handouts\u0000" + base + "\u0000" + handoutHash);
+    }
+
     /** Fingerprint of the shared material that an assessment was based on. */
     public static String materialHash(String notes, String subtitles) {
         String n = notes == null ? "" : notes.strip();

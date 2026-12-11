@@ -69,6 +69,13 @@ public final class ReviewContext {
      * 因此它永远不能充当建议的 evidence，也有自己独立的长度上限。
      */
     private final String projectKnowledge;
+    /**
+     * Learner memory for this manual request: the formatted, code-free entries (empty when none are related, the
+     * switch is off, or the request was triggered by a save). Like the project knowledge it is never evidence.
+     */
+    private final String learnerMemory;
+    /** Digest of {@link #learnerMemory}; part of the review cache key when not empty. */
+    private final String learnerMemoryDigest;
 
     public ReviewContext(String filePath, String targetName, String code,
                          String modelContext, boolean truncated,
@@ -117,7 +124,7 @@ public final class ReviewContext {
         this(filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, reviewMode,
-                technologyTags, diagnostics, insideProject, targetName, "");
+                technologyTags, diagnostics, insideProject, targetName, "", "", "");
     }
 
     private ReviewContext(String filePath, String targetName, String code,
@@ -130,7 +137,9 @@ public final class ReviewContext {
                           List<String> diagnostics,
                           boolean insideProject,
                           String targetIdentity,
-                          String projectKnowledge) {
+                          String projectKnowledge,
+                          String learnerMemory,
+                          String learnerMemoryDigest) {
         this.filePath = filePath;
         this.insideProject = insideProject;
         this.targetName = targetName;
@@ -152,6 +161,8 @@ public final class ReviewContext {
                 : List.copyOf(technologyTags);
         this.diagnostics = diagnostics == null ? List.of() : List.copyOf(diagnostics);
         this.projectKnowledge = projectKnowledge == null ? "" : projectKnowledge;
+        this.learnerMemory = learnerMemory == null ? "" : learnerMemory;
+        this.learnerMemoryDigest = this.learnerMemory.isEmpty() || learnerMemoryDigest == null ? "" : learnerMemoryDigest;
     }
 
     public ReviewContext withProjectRules(String rules) {
@@ -159,7 +170,7 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, rules, reviewMode, technologyTags, diagnostics,
-                insideProject, targetIdentity, projectKnowledge);
+                insideProject, targetIdentity, projectKnowledge, learnerMemory, learnerMemoryDigest);
     }
 
     public ReviewContext withReviewMode(ReviewMode mode) {
@@ -167,7 +178,7 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, mode, technologyTags, diagnostics,
-                insideProject, targetIdentity, projectKnowledge);
+                insideProject, targetIdentity, projectKnowledge, learnerMemory, learnerMemoryDigest);
     }
 
     public ReviewContext withTargetIdentity(String identity) {
@@ -175,7 +186,7 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, reviewMode, technologyTags, diagnostics,
-                insideProject, identity, projectKnowledge);
+                insideProject, identity, projectKnowledge, learnerMemory, learnerMemoryDigest);
     }
 
     /** 附加项目画像摘要；空串表示本次请求不带画像（未授权、无画像或扫描未完成）。 */
@@ -184,7 +195,16 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, reviewMode, technologyTags, diagnostics,
-                insideProject, targetIdentity, knowledge);
+                insideProject, targetIdentity, knowledge, learnerMemory, learnerMemoryDigest);
+    }
+
+    /** Attaches the learner memory selected for this request; empty text means none. */
+    public ReviewContext withLearnerMemory(String memory, String digest) {
+        return new ReviewContext(
+                filePath, targetName, code, modelContext, truncated,
+                documentStamp, fingerprint, methodStart, methodEnd,
+                javaWebContext, projectRules, reviewMode, technologyTags, diagnostics,
+                insideProject, targetIdentity, projectKnowledge, memory, digest);
     }
 
     public String getFilePath() { return filePath; }
@@ -205,6 +225,8 @@ public final class ReviewContext {
     public List<String> getDiagnostics() { return diagnostics; }
     public String getProjectKnowledge() { return projectKnowledge; }
     public boolean hasProjectKnowledge() { return !projectKnowledge.isBlank(); }
+    public String getLearnerMemory() { return learnerMemory; }
+    public String getLearnerMemoryDigest() { return learnerMemoryDigest; }
 
     private static String boundedCode(String value) {
         if (value == null) return "";

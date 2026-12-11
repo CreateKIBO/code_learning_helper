@@ -201,6 +201,13 @@ public final class CourseQuestionMemory {
         return matches.size() > limit ? new ArrayList<>(matches.subList(0, limit)) : matches;
     }
 
+    /** Whether two wordings are the same question by the memory's own rule (used to avoid repeating it). */
+    public static boolean sameQuestion(String a, String b) {
+        Key first = Key.of(clip(a == null ? "" : a.strip()));
+        Key second = Key.of(clip(b == null ? "" : b.strip()));
+        return similarity(first, second) >= SAME;
+    }
+
     /**
      * The few memory entries the tutor gets with a question, or {@code null} when the course's memory has not
      * been read (the request is then sent as before, without {@code course_memory}).

@@ -55,6 +55,7 @@ public final class CodeMentorSettings
         public static final boolean PREVIEW_EVERY_MANUAL_REQUEST = false;
         public static final boolean ALLOW_INSECURE_LOCAL_ENDPOINT = false;
         public static final String EXCLUDED_FILE_PATTERNS = "";
+        public static final boolean ATTACH_LEARNER_MEMORY = true;
 
         private Defaults() {}
     }
@@ -71,6 +72,8 @@ public final class CodeMentorSettings
         public boolean allowInsecureLocalEndpoint =
                 Defaults.ALLOW_INSECURE_LOCAL_ENDPOINT;
         public String excludedFilePatterns = Defaults.EXCLUDED_FILE_PATTERNS;
+        /** Manual requests of both the code mentor and the course tutor carry related learner memory. */
+        public boolean attachLearnerMemory = Defaults.ATTACH_LEARNER_MEMORY;
 
         /**
          * Legacy 1.0 field retained only so old XML can be read. It is ignored:
@@ -149,6 +152,14 @@ public final class CodeMentorSettings
 
     public synchronized void setPreviewEveryManualRequest(boolean enabled) {
         state.previewEveryManualRequest = enabled;
+    }
+
+    public synchronized boolean isAttachLearnerMemory() {
+        return state.attachLearnerMemory;
+    }
+
+    public synchronized void setAttachLearnerMemory(boolean attach) {
+        state.attachLearnerMemory = attach;
     }
 
     public synchronized boolean isInsecureLocalEndpointAllowed() {

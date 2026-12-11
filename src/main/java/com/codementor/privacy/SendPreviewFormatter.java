@@ -10,6 +10,12 @@ public final class SendPreviewFormatter {
     public static String format(ReviewContext context, int maxChars) {
         MaskedReviewPayload payload = MaskedReviewPayload.from(context);
         StringBuilder outbound = new StringBuilder();
+        // First, so the preview's length limit can never cut it: it must be visible in full.
+        if (!payload.learnerMemory().isBlank()) {
+            outbound.append("--- 学习者记忆（本机归纳的以往卡点，不含源码；可在「更多… → 学习记忆…」关闭）---\n")
+                    .append(payload.learnerMemory())
+                    .append("\n\n");
+        }
         if (!payload.projectRules().isBlank()) {
             outbound.append("--- 项目学习约定与本次学习目标或问题（.codementor/rules.md / 本次输入）---\n")
                     .append(payload.projectRules())

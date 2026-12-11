@@ -1,0 +1,235 @@
+package com.codementor.ui;
+
+import com.codementor.course.CourseData.CourseView;
+import com.codementor.course.CourseHandouts;
+import com.codementor.course.CourseHandouts.DocView;
+import com.codementor.course.CourseHandouts.IndexView;
+import com.codementor.course.CourseLibraryCore;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.ui.CollectionListModel;
+import com.intellij.ui.JBColor;
+import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBList;
+import com.intellij.ui.components.JBScrollPane;
+import com.intellij.util.ui.JBUI;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.BorderFactory;
+import javax.swing.JButton;
+import javax.swing.JMenuItem;
+import javax.swing.JPanel;
+import javax.swing.JPopupMenu;
+import javax.swing.ListSelectionModel;
+import java.awt.BorderLayout;
+import java.awt.FlowLayout;
+import java.awt.event.MouseEvent;
+import java.util.List;
+import java.util.Objects;
+import java.util.function.Supplier;
+
+/**
+ * 「讲义资料」 in the 「记忆」 tab: the course's imported handouts, where each one belongs, and refresh,
+ * rebind and removal. Reads go through the course library's storage thread.
+ */
+final class HandoutListView extends JPanel {
+    private final CourseLibraryCore library;
+    private final HandoutFlow flow;
+    private final Supplier<String> currentLessonId;
+    private final CollectionListModel<DocView> model = new CollectionListModel<>();
+    private final JBList<DocView> list = new JBList<>(model) {
+        @Override
+        public String getToolTipText(MouseEvent event) {
+            int index = locationToIndex(event.getPoint());
+            if (index < 0 || !getCellBounds(index, index).contains(event.getPoint())) return null;
+            return tooltip(model.getElementAt(index));
+        }
+    };
+    private final JBLabel summary = new JBLabel(" ");
+    private final JButton importButton = new JButton("导入…");
+    private final JButton refresh = new JButton("刷新");
+    private final JButton rebind = new JButton("改归属");
+    private final JButton remove = new JButton("移除");
+    private final CourseLibraryCore.Listener listener = new CourseLibraryCore.Listener() {
+        @Override
+        public void handoutsChanged(String courseId) {
+            if (!disposed && courseId.equals(courseId())) later(() -> load(false));
+        }
+    };
+
+    private @Nullable CourseView course;
+    private String loadingCourseId = "";
+    private boolean disposed;
+
+    HandoutListView(CourseLibraryCore library, HandoutFlow flow, Supplier<String> currentLessonId) {
+        super(new BorderLayout(0, JBUI.scale(4)));
+        this.library = library;
+        this.flow = flow;
+        this.currentLessonId = currentLessonId;
+        JPanel top = new JPanel(new BorderLayout(JBUI.scale(6), 0));
+        top.setBorder(BorderFactory.createCompoundBorder(
+                JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(4, 2)));
+        summary.setFont(JBUI.Fonts.smallFont());
+        summary.setForeground(JBColor.GRAY);
+        top.add(summary, BorderLayout.CENTER);
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
+        importButton.setToolTipText("导入课程讲义：文件或文件夹（.md / .txt / .docx / .pptx / .pdf），或飞书公开链接");
+        refresh.setToolTipText("重新读取原文件或链接，预览后替换");
+        rebind.setToolTipText("改为本集、全课通用或指定课节");
+        buttons.add(importButton);
+        buttons.add(refresh);
+        buttons.add(rebind);
+        buttons.add(remove);
+        top.add(buttons, BorderLayout.EAST);
+        add(top, BorderLayout.NORTH);
+
+        list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        list.setCellRenderer(SimpleListCellRenderer.create("", doc -> "《" + doc.title() + "》 · "
+                + HandoutFlow.bindingLabel(course, doc) + " · " + doc.sectionCount() + " 节"));
+        list.getAccessibleContext().setAccessibleName("这门课的讲义资料");
+        list.addListSelectionListener(event -> updateButtons());
+        JBScrollPane scroll = new JBScrollPane(list);
+        scroll.setBorder(JBUI.Borders.empty());
+        add(scroll, BorderLayout.CENTER);
+
+        importButton.addActionListener(event -> showImportMenu());
+        refresh.addActionListener(event -> withSelected(doc -> flow.refresh(course, doc)));
+        rebind.addActionListener(event -> withSelected(doc -> flow.rebind(course, lessonInCourse(), doc)));
+        remove.addActionListener(event -> withSelected(doc -> flow.remove(course, doc)));
+        library.addListener(listener);
+        render(null);
+    }
+
+    /** 「导入…」 offers files or folders, or a public Feishu link; the button text stays as it was. */
+    JPopupMenu importMenu() {
+        JPopupMenu menu = new JPopupMenu();
+        menu.getAccessibleContext().setAccessibleName("导入讲义方式");
+        JMenuItem files = menu.add("文件或文件夹…");
+        files.addActionListener(event -> {
+            if (course != null && !flow.isBusy()) flow.importFiles(course, null);
+        });
+        JMenuItem link = menu.add("飞书公开链接…");
+        link.addActionListener(event -> {
+            if (course != null && !flow.isBusy()) flow.importLink(course, null);
+        });
+        return menu;
+    }
+
+    private void showImportMenu() {
+        if (course == null || flow.isBusy()) return;
+        importMenu().show(importButton, 0, importButton.getHeight());
+    }
+
+    void showCourse(@Nullable CourseView view) {
+        if (disposed) return;
+        boolean sameCourse = view != null && course != null && view.id().equals(course.id());
+        boolean namesChanged = !Objects.equals(view, course);
+        course = view;
+        if (sameCourse) {
+            // Lesson names may have changed; the list itself arrives through the listener.
+            if (namesChanged) list.repaint();
+            updateButtons();
+            return;
+        }
+        load(true);
+    }
+
+    private void load(boolean courseChanged) {
+        if (course == null) {
+            render(null);
+            return;
+        }
+        String id = course.id();
+        IndexView cached = library.handouts().cachedIndex(id);
+        if (cached != null) {
+            render(cached);
+            return;
+        }
+        if (courseChanged) {
+            model.removeAll();
+            list.getEmptyText().setText("正在读取这门课的讲义…");
+        }
+        if (loadingCourseId.equals(id)) return;
+        loadingCourseId = id;
+        library.handouts().index(id).whenComplete((index, error) -> later(() -> {
+            if (loadingCourseId.equals(id)) loadingCourseId = "";
+            if (!id.equals(courseId())) {
+                load(true);
+            } else if (error != null) {
+                model.removeAll();
+                summary.setText(" ");
+                list.getEmptyText().setText("这门课的讲义暂时读不出来，请查看 IDE 日志。");
+            } else {
+                render(index);
+            }
+        }));
+    }
+
+    private void render(@Nullable IndexView index) {
+        DocView selected = list.getSelectedValue();
+        List<DocView> docs = index == null ? List.of() : index.docs();
+        if (!docs.equals(model.getItems())) model.replaceAll(docs);
+        if (selected != null) {
+            for (int i = 0; i < docs.size(); i++) {
+                if (docs.get(i).docKey().equals(selected.docKey())) list.setSelectedIndex(i);
+            }
+        }
+        if (course == null) {
+            summary.setText(" ");
+            list.getEmptyText().setText("添加课程后，可以在这里导入这门课的讲义。");
+        } else if (docs.isEmpty()) {
+            summary.setText("跟课导师会按问题引用相关讲义章节，并标注页码。");
+            list.getEmptyText().setText("这门课还没有讲义。点「导入…」，或在课节「更多 ▾」里导入本集讲义。");
+        } else {
+            int sections = docs.stream().mapToInt(DocView::sectionCount).sum();
+            summary.setText(docs.size() + " 份讲义 · 共 " + sections + " 节 · 只保存切片文字，不复制原文件");
+        }
+        updateButtons();
+    }
+
+    private void updateButtons() {
+        DocView doc = list.getSelectedValue();
+        importButton.setEnabled(course != null);
+        refresh.setEnabled(doc != null && !doc.isPasted());
+        rebind.setEnabled(doc != null);
+        remove.setEnabled(doc != null);
+    }
+
+    private void withSelected(java.util.function.Consumer<DocView> action) {
+        DocView doc = list.getSelectedValue();
+        if (doc != null && course != null && !flow.isBusy()) action.accept(doc);
+    }
+
+    private @Nullable String lessonInCourse() {
+        String id = currentLessonId.get();
+        return course != null && id != null && course.indexOf(id) >= 0 ? id : null;
+    }
+
+    private String courseId() {
+        return course == null ? "" : course.id();
+    }
+
+    private String tooltip(DocView doc) {
+        StringBuilder html = new StringBuilder("<html><body style='width:340px'>")
+                .append(StringUtil.escapeXmlEntities("《" + doc.title() + "》"))
+                .append("<br>归属：").append(StringUtil.escapeXmlEntities(HandoutFlow.bindingLabel(course, doc)))
+                .append("<br>").append(doc.sectionCount()).append(" 节 · 约 ").append(doc.chars()).append(" 字");
+        if (doc.isPasted()) html.append("<br>来源：粘贴的文字");
+        else if (doc.isLink()) html.append("<br>来源：飞书公开链接 ").append(StringUtil.escapeXmlEntities(doc.sourceUrl()));
+        else html.append("<br>原文件：").append(StringUtil.escapeXmlEntities(doc.sourcePath()));
+        return html.append("</body></html>").toString();
+    }
+
+    private void later(Runnable action) {
+        ApplicationManager.getApplication().invokeLater(action, ModalityState.any(), ignored -> disposed);
+    }
+
+    void dispose() {
+        disposed = true;
+        library.removeListener(listener);
+        model.removeAll();
+        course = null;
+    }
+}

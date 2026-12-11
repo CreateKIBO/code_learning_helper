@@ -14,11 +14,16 @@ import com.codementor.course.CoursePracticeTarget.Capture;
 import com.codementor.course.CourseTutor;
 import com.codementor.course.CourseTutor.Task;
 import com.codementor.course.LessonContent;
+import com.codementor.learning.memory.LearnerMemoryBridge;
+import com.codementor.learning.memory.LearnerMemorySelector;
+import com.codementor.learning.memory.LearnerMemoryService;
+import com.codementor.learning.memory.LearnerSignal;
 import com.codementor.course.LocalCourseSource;
 import com.codementor.course.LocalSubtitleParser;
 import com.codementor.course.ProjectCourseState;
 import com.codementor.course.ProjectCourseState.ExerciseView;
 import com.codementor.course.SharedCourseLibrary;
+import com.codementor.course.handout.HandoutExcerpt;
 import com.codementor.model.ModelRequestConfig;
 import com.codementor.model.PrivacyFilter;
 import com.codementor.player.CoursePlayerService;
@@ -28,6 +33,7 @@ import com.codementor.review.ModelTaskGuards;
 import com.codementor.review.ReviewContext;
 import com.codementor.settings.CodeMentorProjectConsent;
 import com.codementor.settings.CodeMentorSettings;
+import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
@@ -127,6 +133,9 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final ChatTranscriptPanel conversation = new ChatTranscriptPanel();
     /** 「记忆」: the course's question memory across all lessons; the logic lives in the component. */
     private final CourseMemoryPanel memoryPanel;
+    /** 「记忆」 tab: 「讲义资料 | 提问记忆」, handouts first. */
+    private final CourseMemoryTab memoryTab;
+    private final HandoutFlow handoutFlow;
     private final JBTextArea assessment = readOnlyText();
     private final JBTextArea subtitlesView = readOnlyText();
     private final JBTextArea notesEditor = new JBTextArea();
@@ -137,6 +146,17 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final Timer notesAutosave = new Timer(800, event -> saveNotes());
     private final JBTextArea question = new JBTextArea(3, 20);
     private final JBCheckBox attachCode = new JBCheckBox("附带当前 Java 选区或方法", true);
+    /** Off: requests carry no handouts at all (no {@code handouts} field). Remembered across sessions. */
+    private final JBCheckBox attachHandouts = new JBCheckBox("附带相关讲义",
+            PropertiesComponent.getInstance().getBoolean(ATTACH_HANDOUTS_KEY, true));
+    /**
+     * The one global 「附带学习记忆」 switch (also in 「更多… → 学习记忆…」 of the code mentor). Off: no
+     * {@code learner_memory} field at all.
+     */
+    private final JBCheckBox attachLearnerMemory = new JBCheckBox("附带学习记忆",
+            LearnerMemoryService.getInstance().isAttachEnabled());
+    private final LearnerMemoryService.AttachListener attachListener =
+            attach -> later(() -> attachLearnerMemory.setSelected(attach));
     private final JTabbedPane details = new JTabbedPane();
     private final JButton add = button("添加", this::importCourse);
     private final JButton manage = button("管理", this::manageCourses);
@@ -155,7 +175,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JButton cancel = button("取消", this::cancelCurrent);
     private final JButton showPlayer = button("显隐", () -> CoursePlayerService.getInstance().toggleVisible());
     private final JButton closePlayer = button("关闭", () -> CoursePlayerService.getInstance().close());
-    private final JComponent[] lessonControls = {resume, play, watch, subtitle, lessonMore, bind, ask, question, attachCode};
+    private final JComponent[] lessonControls = {resume, play, watch, subtitle, lessonMore, bind, ask, question, attachCode,
+            attachHandouts, attachLearnerMemory};
     private final CourseLibraryCore.Listener libraryListener = new CourseLibraryCore.Listener() {
         @Override public void catalogChanged() { onCatalogChanged(); }
 
@@ -182,11 +203,16 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private String operationMessage;
     private CancellableRequest pending;
 
+    static final String ATTACH_HANDOUTS_KEY = "CodeMentor.course.attachHandouts";
+
     CourseToolWindowPanel(Project project) {
         super(new BorderLayout(0, JBUI.scale(6)));
         this.project = project;
         library = SharedCourseLibrary.getInstance();
         memoryPanel = new CourseMemoryPanel(library);
+        handoutFlow = new HandoutFlow(project, library, this::setStatus, () -> disposed);
+        memoryTab = new CourseMemoryTab(new HandoutListView(library, handoutFlow, () -> lessonId), memoryPanel,
+                new LearnerMemoryView(project, this::openLearnerLesson));
         exercises = ProjectCourseState.getInstance(project);
         player = CoursePlayerService.getInstance();
         setBorder(JBUI.Borders.empty(8, 10));
@@ -292,7 +318,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         practiceBottom.add(selfTest);
         result.add(practiceBottom, BorderLayout.SOUTH);
         details.addTab("练习报告", result);
-        details.addTab("记忆", memoryPanel);
+        details.addTab("记忆", memoryTab);
         add(details, BorderLayout.CENTER);
 
         question.setLineWrap(true);
@@ -307,7 +333,20 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         composer.add(new RoundedInputPanel(question), BorderLayout.NORTH);
         JPanel questionActions = new JPanel(new BorderLayout(JBUI.scale(4), 0));
         attachCode.setFont(JBUI.Fonts.smallFont());
-        questionActions.add(attachCode, BorderLayout.CENTER);
+        attachHandouts.setFont(JBUI.Fonts.smallFont());
+        attachHandouts.setToolTipText("按问题从这门课的讲义中找出相关章节一起发送，发送预览里可以看到全部内容");
+        attachHandouts.addActionListener(event ->
+                PropertiesComponent.getInstance().setValue(ATTACH_HANDOUTS_KEY, attachHandouts.isSelected(), true));
+        JPanel attachOptions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        attachOptions.setOpaque(false);
+        attachOptions.add(attachCode);
+        attachOptions.add(attachHandouts);
+        attachLearnerMemory.setFont(JBUI.Fonts.smallFont());
+        attachLearnerMemory.setToolTipText("按问题附带你以往卡点的摘要（不含源码），发送预览里可以看到全部内容");
+        attachLearnerMemory.addActionListener(event ->
+                LearnerMemoryService.getInstance().setAttachEnabled(attachLearnerMemory.isSelected()));
+        attachOptions.add(attachLearnerMemory);
+        questionActions.add(attachOptions, BorderLayout.CENTER);
         JPanel sendRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
         sendRow.setOpaque(false);
         cancel.setVisible(false);
@@ -321,6 +360,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         add(composer, BorderLayout.SOUTH);
 
         library.addListener(libraryListener);
+        LearnerMemoryService.getInstance().addAttachListener(attachListener);
         player.addListener(this::playerChanged, this);
         if (library.isLoaded()) {
             rebuildCourses(exercises.activeCourseId());
@@ -350,6 +390,17 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         var checkItem = menu.add("检查本集练习");
         checkItem.setEnabled(lesson != null && operation == null && exercise != null && exercise.bound());
         checkItem.addActionListener(event -> assess());
+        menu.addSeparator();
+        boolean canImport = lesson != null && course != null && operation == null && !handoutFlow.isBusy();
+        var importHandout = menu.add("导入本集讲义…");
+        importHandout.setEnabled(canImport);
+        importHandout.addActionListener(event -> handoutFlow.importFiles(course, lessonId));
+        var pasteHandout = menu.add("粘贴本集讲义…");
+        pasteHandout.setEnabled(canImport);
+        pasteHandout.addActionListener(event -> handoutFlow.paste(course, lessonId));
+        var linkHandout = menu.add("从飞书公开链接导入本集讲义…");
+        linkHandout.setEnabled(canImport);
+        linkHandout.addActionListener(event -> handoutFlow.importLink(course, lessonId));
         menu.show(lessonMore, 0, lessonMore.getHeight());
     }
 
@@ -491,7 +542,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private void refresh() {
         syncLessonCombo();
         updateResumeBanner();
-        memoryPanel.showCourse(course);
+        memoryTab.showCourse(course);
 
         if (lesson == null) {
             progress.setText("尚未添加课程");
@@ -865,6 +916,20 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         var choose = menu.add("选择续学位置");
         choose.setEnabled(pendingChoice() != null);
         choose.addActionListener(event -> chooseResume());
+        menu.addSeparator();
+        var importHandouts = menu.add("导入课程讲义（文件或文件夹）…");
+        importHandouts.setEnabled(course != null && !handoutFlow.isBusy());
+        importHandouts.addActionListener(event -> handoutFlow.importFiles(course, null));
+        var linkHandouts = menu.add("从飞书公开链接导入讲义…");
+        linkHandouts.setEnabled(course != null && !handoutFlow.isBusy());
+        linkHandouts.addActionListener(event -> handoutFlow.importLink(course, null));
+        var manageHandouts = menu.add("管理讲义…");
+        manageHandouts.setEnabled(course != null);
+        manageHandouts.addActionListener(event -> {
+            memoryTab.showHandouts();
+            details.setSelectedComponent(memoryTab);
+        });
+        menu.addSeparator();
         var remove = menu.add("移除课程…");
         remove.setEnabled(course != null);
         remove.addActionListener(event -> removeCourse());
@@ -1296,13 +1361,16 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     }
 
     private void assess() {
-        if (content == null || !content.hasMaterial()) {
+        // Handouts linked to this lesson count as material too (when they are sent).
+        boolean handouts = lesson != null && lesson.hasHandouts() && attachHandouts.isSelected();
+        if (content == null || (!content.hasMaterial() && !handouts)) {
             setStatus("请先读取字幕，或在「笔记」页添加本集讲义、笔记或课程示例。");
             return;
         }
         String id = courseId;
         String lessonKey = lessonId;
-        withLatestNotes(() -> withBoundMethod(id, lessonKey, captured -> requestTutor(Task.ASSESSMENT, captured, "", id, lessonKey)));
+        withLatestNotes(learnerMemoryReady(),
+                () -> withBoundMethod(id, lessonKey, captured -> requestTutor(Task.ASSESSMENT, captured, "", id, lessonKey)));
     }
 
     private void answerSelfTest() {
@@ -1336,7 +1404,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         String lessonKey = lessonId;
         boolean attach = attachCode.isSelected();
         // The course's question memory must be read before the request (and its preview) is built.
-        withLatestNotes(library.questionMemory(id), () -> {
+        withLatestNotes(CompletableFuture.allOf(library.questionMemory(id), learnerMemoryReady()), () -> {
             if (attach) withEditorCapture(false, captured -> requestTutor(Task.QUESTION, captured, input, id, lessonKey));
             else requestTutor(Task.QUESTION, null, input, id, lessonKey);
         });
@@ -1355,7 +1423,69 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 .whenComplete((ignored, error) -> later(() -> complete(id, action)));
     }
 
+    /**
+     * Looks up the related handout sections first when 「附带相关讲义」 is on and handouts cover the lesson; a
+     * lesson without handouts goes straight on, so its request is exactly as before.
+     */
     private void requestTutor(Task task, @Nullable Capture capture, String input, String id, String lessonKey) {
+        CourseView view = library.course(id);
+        LessonView target = view == null ? null : view.lesson(lessonKey);
+        CompletableFuture<LearnerMemorySelector.Injection> learner = selectLearnerMemory(task, capture, input, id, view, target)
+                .handle((memory, error) -> error == null && memory != null ? memory : LearnerMemorySelector.Injection.EMPTY);
+        if (target == null || !target.hasHandouts() || !attachHandouts.isSelected()) {
+            if (learner.isDone()) {
+                sendTutor(task, capture, input, id, lessonKey, null, learner.join());
+                return;
+            }
+            String operationId = begin("正在整理学习记忆…");
+            learner.thenAccept(memory -> later(() ->
+                    complete(operationId, () -> sendTutor(task, capture, input, id, lessonKey, null, memory))));
+            return;
+        }
+        ExerciseView exercise = exercises.exercise(id, lessonKey);
+        String query = switch (task) {
+            case QUESTION -> input;
+            case ASSESSMENT -> target.title();
+            case SELF_TEST -> exercise.selfTest() + "\n" + input;
+        };
+        String code = capture == null ? "" : capture.context().getCode();
+        String operationId = begin("正在查找相关讲义…");
+        library.handouts().recall(id, lessonKey, query, code).whenComplete((excerpts, error) ->
+                learner.thenAccept(memory -> later(() ->
+                        complete(operationId, () -> sendTutor(task, capture, input, id, lessonKey,
+                                // A failed lookup is logged; the request then goes without handouts.
+                                error == null ? excerpts : List.of(), memory)))));
+    }
+
+    /** The shared learner memory is read before a question or assessment request (and its preview) is built. */
+    private CompletableFuture<?> learnerMemoryReady() {
+        return attachLearnerMemory.isSelected()
+                ? LearnerMemoryService.getInstance().core().ready()
+                : CompletableFuture.completedFuture(null);
+    }
+
+    /**
+     * Related learner memory for a question or an assessment, selected off the UI thread from the in-memory
+     * snapshot. Self-tests, and everything while the switch is off, carry none.
+     */
+    private CompletableFuture<LearnerMemorySelector.Injection> selectLearnerMemory(
+            Task task, @Nullable Capture capture, String input, String id, @Nullable CourseView view,
+            @Nullable LessonView target) {
+        if (task == Task.SELF_TEST || target == null || !attachLearnerMemory.isSelected()) {
+            return CompletableFuture.completedFuture(LearnerMemorySelector.Injection.EMPTY);
+        }
+        List<CourseTutor.MemoryHint> hints = task == Task.QUESTION
+                ? CourseQuestionMemory.hints(library.cachedQuestionMemory(id), view, input) : null;
+        String code = capture == null ? "" : capture.context().getCode();
+        String query = (task == Task.QUESTION ? input : target.title()) + "\n" + code;
+        var snapshot = LearnerMemoryService.getInstance().core().snapshot();
+        if (snapshot.isEmpty()) return CompletableFuture.completedFuture(LearnerMemorySelector.Injection.EMPTY);
+        return CompletableFuture.supplyAsync(() -> LearnerMemoryBridge.selectForCourse(snapshot, query, id, hints),
+                AppExecutorUtil.getAppExecutorService());
+    }
+
+    private void sendTutor(Task task, @Nullable Capture capture, String input, String id, String lessonKey,
+                           @Nullable List<HandoutExcerpt> handouts, LearnerMemorySelector.Injection learnerMemory) {
         CourseView view = library.course(id);
         LessonView target = view == null ? null : view.lesson(lessonKey);
         LessonContent.Snapshot material = library.cachedContent(id, lessonKey);
@@ -1374,7 +1504,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         List<CourseTutor.MemoryHint> memory = task == Task.QUESTION
                 ? CourseQuestionMemory.hints(library.cachedQuestionMemory(id), view, input) : null;
         CourseTutor.Request request = CourseTutor.request(task, new CourseTutor.Material(target.title(), material.notes(),
-                material.subtitles(), material.conversation(), exercise.selfTest(), memory), context, input);
+                material.subtitles(), material.conversation(), exercise.selfTest(), memory, handouts,
+                attachLearnerMemory.isSelected() ? learnerMemory : null), context, input);
         String materialHash = target.materialHash();
         // Consent is per project: authorisation granted in another project does not cover this one.
         CodeMentorProjectConsent consent = CodeMentorProjectConsent.getInstance(project);
@@ -1428,7 +1559,12 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         boolean current = id.equals(courseId) && lessonKey.equals(lessonId);
         switch (task) {
             case QUESTION -> {
+                // Counted before this question is added to the course memory: the second time is a repeat.
+                int timesAsked = timesAsked(id, input);
                 library.appendExchange(id, lessonKey, PrivacyFilter.mask(input), reply.text(), "项目 " + project.getName());
+                recordLearner(LearnerMemoryBridge.questionSignal("question:" + UUID.randomUUID(),
+                        courseSession(id, lessonKey), id, lessonKey, input, reply, timesAsked,
+                        capture == null ? null : capture.context()));
                 if (current) {
                     question.setText("");
                     details.setSelectedIndex(0);
@@ -1439,15 +1575,53 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             case ASSESSMENT -> {
                 exercises.storeAssessment(id, lessonKey, reply.text(), capture.context().getFingerprint(), materialHash,
                         reply.selfTest(), now);
+                for (LearnerSignal signal : LearnerMemoryBridge.assessmentSignals("assessment:" + UUID.randomUUID(),
+                        courseSession(id, lessonKey), id, lessonKey, reply, capture.context())) {
+                    recordLearner(signal);
+                }
                 if (current) details.setSelectedIndex(3);
             }
             case SELF_TEST -> {
                 exercises.storeSelfTestResult(id, lessonKey, reply.text(), now);
+                if (Boolean.TRUE.equals(reply.passed())) {
+                    LearnerMemoryService.getInstance().core().recordLessonPositive(
+                            LearnerMemoryService.projectKey(project), id, lessonKey,
+                            "selftest:" + UUID.randomUUID(), courseSession(id, lessonKey));
+                }
                 if (current) details.setSelectedIndex(3);
             }
         }
         if (current) refresh();
         setStatus(current ? "回答已保存。" : "回答已保存到对应课节。");
+    }
+
+    /** 「我的卡点」 jumps to the lesson a sticking point came from. */
+    private void openLearnerLesson(String targetCourse, String targetLesson) {
+        if (disposed || targetCourse == null || targetCourse.isBlank()) return;
+        CourseView view = library.course(targetCourse);
+        if (view == null || view.lesson(targetLesson) == null) {
+            setStatus("这条卡点对应的课节已不在课程库中。");
+            return;
+        }
+        if (!targetCourse.equals(courseId)) selectCourse(targetCourse);
+        selectLesson(targetLesson);
+    }
+
+    /** How often this question has now been asked in the course, by the question memory's own rule. */
+    private int timesAsked(String id, String input) {
+        var matches = CourseQuestionMemory.related(library.cachedQuestionMemory(id), PrivacyFilter.mask(input), 1);
+        return matches.isEmpty() || !matches.get(0).same() ? 1 : matches.get(0).entry().count() + 1;
+    }
+
+    private static String courseSession(String id, String lessonKey) {
+        return LearnerMemoryBridge.courseSession(id, lessonKey, java.time.LocalDate.now());
+    }
+
+    /** Signals are written by the learner-memory store on its own thread; only this project's file gets the anchor. */
+    private void recordLearner(@Nullable LearnerSignal signal) {
+        if (signal != null) {
+            LearnerMemoryService.getInstance().core().record(signal, LearnerMemoryService.projectKey(project));
+        }
     }
 
     private void withEditorCapture(boolean methodOnly, Consumer<Capture> success) {
@@ -1537,7 +1711,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         notesAutosave.stop();
         disposed = true;
         library.removeListener(libraryListener);
-        memoryPanel.dispose();
+        LearnerMemoryService.getInstance().removeAttachListener(attachListener);
+        memoryTab.dispose();
         cancelCurrent();
         questionDrafts.clear();
         notesUndo.discardAllEdits();

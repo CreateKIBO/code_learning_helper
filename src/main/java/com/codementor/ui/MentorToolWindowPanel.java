@@ -1,5 +1,6 @@
 package com.codementor.ui;
 
+import com.codementor.learning.memory.LearnerMemoryService;
 import com.codementor.history.LearningHistoryService;
 import com.codementor.history.KnowledgeReminder;
 import com.codementor.practice.Exercise;
@@ -114,6 +115,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     private final JMenuItem exportItem = new JMenuItem("导出复习清单…");
     private final JMenuItem privacyItem = new JMenuItem("隐私与数据…");
     private final JMenuItem knowledgeItem = new JMenuItem("项目画像…");
+    private final JMenuItem learnerMemoryItem = new JMenuItem("学习记忆…");
     private final JMenuItem settingsItem = new JMenuItem("打开 CodeMentor 设置…");
     private final JPanel cardsPanel = new MentorUi.Content();
     private final JPanel contentPanel = new JPanel(new BorderLayout());
@@ -185,6 +187,8 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         privacyItem.addActionListener(e -> showPrivacyAndData());
         knowledgeItem.setToolTipText("管理项目扫描授权，查看、刷新或删除项目画像");
         knowledgeItem.addActionListener(e -> ProjectKnowledgeDialogs.manage(project));
+        learnerMemoryItem.setToolTipText("开关「附带学习记忆」，或清除本机的学习者记忆");
+        learnerMemoryItem.addActionListener(e -> new LearnerMemoryDialog(project).show());
         knowledgeLabel.setForeground(JBColor.GRAY);
         knowledgeLabel.setFont(MentorUi.labelFont(-2, false));
         // 状态行本身就是入口：点一下即可开启、查看或撤销，不必先去“更多…”里找。
@@ -955,6 +959,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         menu.add(ask);
         menu.addSeparator();
         menu.add(knowledgeItem);
+        menu.add(learnerMemoryItem);
         menu.add(previewItem);
         menu.add(summaryItem);
         menu.add(exportItem);
@@ -1044,7 +1049,9 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         int choice = Messages.showDialog(
                 project,
                 "发送授权按项目和接口地址分别保存，学习记录只存在本机。\n"
-                        + "项目画像的扫描授权和缓存请在「更多… → 项目画像…」里管理。",
+                        + "项目画像的扫描授权和缓存请在「更多… → 项目画像…」里管理。\n"
+                        + "「清除全部本地学习记录」包括学习历史和学习者记忆（跨课程卡点与各项目的代码位置），"
+                        + "不包括课程提问记忆和课程讲义。",
                 "CodeMentor 隐私与数据",
                 new String[] {"撤销本项目发送授权", "清除全部本地学习记录", "取消"},
                 2,
@@ -1061,7 +1068,9 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         if (choice != 1) return;
         int confirmation = Messages.showYesNoDialog(
                 project,
-                "这会删除 CodeMentor 保存在本机的全部学习记录，删掉后无法恢复。确认继续？",
+                "这会删除 CodeMentor 保存在本机的全部学习记录（学习历史，以及学习者记忆的两层："
+                        + "跨课程卡点和所有项目的代码位置），删掉后无法恢复。\n"
+                        + "课程提问记忆和课程讲义不受影响。确认继续？",
                 "清除 CodeMentor 学习记录",
                 "清除",
                 "取消",
@@ -1076,7 +1085,9 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
             }
         }
         privacyItem.setEnabled(false);
-        clearHistoryFuture = LearningHistoryService.getInstance().clearHistory()
+        clearHistoryFuture = CompletableFuture.allOf(
+                        LearningHistoryService.getInstance().clearHistory(),
+                        LearnerMemoryService.getInstance().core().clearAll())
                 .whenComplete((unused, error) -> dialogLater(() -> {
                     if (disposed || project.isDisposed()) return;
                     privacyItem.setEnabled(true);

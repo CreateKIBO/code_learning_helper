@@ -63,6 +63,9 @@ public final class CourseLibraryCore {
 
         /** The question memory of {@code courseId} was read, rebuilt or gained a question. */
         default void memoryChanged(String courseId) {}
+
+        /** The handouts of {@code courseId} were read, added, refreshed, rebound or removed. */
+        default void handoutsChanged(String courseId) {}
     }
 
     /** A notes/material change accepted in memory; {@code durable} completes after the files are replaced. */
@@ -82,6 +85,7 @@ public final class CourseLibraryCore {
     private final Consumer<Throwable> errors;
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final CompletableFuture<Void> loaded = new CompletableFuture<>();
+    private final CourseHandouts handouts;
     private final Map<String, LessonContent> contents = new LinkedHashMap<>(32, 0.75f, true);
     private final Map<String, CompletableFuture<Snapshot>> loading = new HashMap<>();
     private final AtomicBoolean catalogNotifyScheduled = new AtomicBoolean();
@@ -111,6 +115,65 @@ public final class CourseLibraryCore {
         this.notifier = notifier;
         this.clock = clock;
         this.errors = errors;
+        this.handouts = new CourseHandouts(this);
+    }
+
+    /** Course handouts: imported, sliced lecture material shared like the rest of the course. */
+    public CourseHandouts handouts() { return handouts; }
+
+    // ------------------------------------------------------------------ hooks for CourseHandouts (same storage thread and lock)
+
+    Object lock() { return lock; }
+
+    CourseStore store() { return store; }
+
+    Executor io() { return io; }
+
+    Consumer<Throwable> errors() { return errors; }
+
+    long now() { return clock.getAsLong(); }
+
+    /** Must hold the lock. */
+    long nextSequenceLocked() { return ++sequence; }
+
+    /** Must hold the lock. */
+    boolean hasCourseLocked(String courseId) { return find(courseId) != null; }
+
+    /** Must hold the lock. */
+    long removalsLocked() { return removals; }
+
+    /** Must hold the lock. Lesson IDs of the course in order, empty when it is gone. */
+    List<String> lessonIdsLocked(String courseId) {
+        Course course = find(courseId);
+        if (course == null) return List.of();
+        List<String> ids = new ArrayList<>();
+        for (Lesson lesson : course.lessons) ids.add(lesson.id());
+        return ids;
+    }
+
+    /**
+     * Must hold the lock. Stores each lesson's handout fingerprint ({@code ""} for lessons absent from
+     * {@code hashes}); one catalogue write when anything changed, so exercise reports see the new material.
+     */
+    void setHandoutHashesLocked(String courseId, Map<String, String> hashes) {
+        Course course = find(courseId);
+        if (course == null) return;
+        boolean changed = false;
+        for (Lesson lesson : course.lessons) {
+            String hash = hashes.getOrDefault(lesson.id(), "");
+            if (!hash.equals(lesson.handoutHash)) {
+                lesson.handoutHash = hash;
+                changed = true;
+            }
+        }
+        if (changed) {
+            writeCatalog();
+            fireCatalog();
+        }
+    }
+
+    void fireHandouts(String courseId) {
+        notifier.execute(() -> listeners.forEach(listener -> listener.handoutsChanged(courseId)));
     }
 
     public Path root() { return store.root(); }
@@ -406,6 +469,8 @@ public final class CourseLibraryCore {
             // The memory file sits in the course directory and is deleted with it below.
             memories.remove(courseId);
             memoryUnsaved.remove(courseId);
+            // Handout slices and their index also live in the course directory.
+            handouts.forgetLocked(courseId);
             removals++;
             writeCatalog();
             io.execute(() -> {

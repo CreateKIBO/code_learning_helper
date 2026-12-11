@@ -3,7 +3,11 @@ package com.codementor.review;
 import com.codementor.CodeMentorService;
 import com.codementor.context.ContextTarget;
 import com.codementor.context.PsiContextExtractor;
+import com.codementor.course.ProjectCourseState;
 import com.codementor.history.LearningHistoryService;
+import com.codementor.learning.memory.LearnerMemoryBridge;
+import com.codementor.learning.memory.LearnerMemoryService;
+import com.codementor.learning.memory.LearnerSignal;
 import com.codementor.model.ModelRequestConfig;
 import com.codementor.model.PrivacyFilter;
 import com.codementor.privacy.OutboundRequestGuard;
@@ -200,6 +204,8 @@ public final class VerificationCoordinator implements Disposable {
                                         suggestion,
                                         result,
                                         verification.learningReviewId);
+                                recordLearnerSignal(originalContext, suggestion, result,
+                                        verification.learningReviewId, verification.requestId);
                             }
                         });
                     }
@@ -352,5 +358,20 @@ public final class VerificationCoordinator implements Disposable {
                 attached = false;
             }
         }
+    }
+
+    /** RESOLVED 记为掌握信号、UNRESOLVED 记为仍需练习；验证请求本身不附带学习记忆。 */
+    private void recordLearnerSignal(ReviewContext originalContext, Suggestion suggestion,
+                                     VerificationResult result, String learningReviewId, String requestId) {
+        if (verificationSession().getFeedback(suggestion.getId()) == FeedbackType.FALSE_POSITIVE) return;
+        LearnerSignal signal = LearnerMemoryBridge.verificationSignal(originalContext, suggestion, learningReviewId,
+                result.getStatus(), requestId, ProjectCourseState.getInstance(project).activeCourseId());
+        if (signal != null) {
+            LearnerMemoryService.getInstance().core().record(signal, LearnerMemoryService.projectKey(project));
+        }
+    }
+
+    private ReviewSession verificationSession() {
+        return ReviewSession.getInstance(project);
     }
 }
