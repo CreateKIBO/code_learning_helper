@@ -81,6 +81,8 @@ public final class CourseData {
         public int seconds;
         public boolean watched;
         public String materialHash = "";
+        /** Fingerprint of the handouts covering this lesson; empty when none do. Part of the material fingerprint. */
+        public String handoutHash = "";
         /** Local absolute video file path for local-video lessons; empty for Bilibili lessons. */
         public String localPath = "";
         /** Optional sibling or manually imported local subtitle file path (.srt / .vtt). */
@@ -109,6 +111,7 @@ public final class CourseData {
         void normalize() {
             if (title == null) title = "";
             if (materialHash == null) materialHash = "";
+            if (handoutHash == null) handoutHash = "";
             if (localPath == null) localPath = "";
             if (subtitlePath == null) subtitlePath = "";
             if (part < 1) part = 1;
@@ -161,19 +164,37 @@ public final class CourseData {
 
     // ---- Immutable views handed to UI code ----
 
+    /**
+     * {@code materialHash} already includes the lesson's handouts ({@link CourseIds#withHandouts}); it is what
+     * exercise reports compare against. {@code handoutHash} is empty when no handout covers the lesson.
+     */
     public record LessonView(String id, String video, long cid, int part, String title, int seconds,
-                             boolean watched, String materialHash, String localPath, String subtitlePath) {
+                             boolean watched, String materialHash, String localPath, String subtitlePath,
+                             String handoutHash) {
         public LessonView(String id, String video, long cid, int part, String title, int seconds,
                           boolean watched, String materialHash) {
-            this(id, video, cid, part, title, seconds, watched, materialHash, "", "");
+            this(id, video, cid, part, title, seconds, watched, materialHash, "", "", "");
         }
+
+        public LessonView(String id, String video, long cid, int part, String title, int seconds,
+                          boolean watched, String materialHash, String localPath, String subtitlePath) {
+            this(id, video, cid, part, title, seconds, watched, materialHash, localPath, subtitlePath, "");
+        }
+
+        public boolean hasHandouts() { return handoutHash != null && !handoutHash.isEmpty(); }
 
         public boolean isLocal() { return localPath != null && !localPath.isBlank(); }
 
         static LessonView of(Lesson lesson) {
             return new LessonView(lesson.id(), lesson.video, lesson.cid, lesson.part, lesson.title,
-                    lesson.seconds, lesson.watched, lesson.materialHash, lesson.localPath, lesson.subtitlePath);
+                    lesson.seconds, lesson.watched, CourseIds.withHandouts(lesson.materialHash, lesson.handoutHash),
+                    lesson.localPath, lesson.subtitlePath, lesson.handoutHash);
         }
+    }
+
+    /** The course selector needs no lesson snapshots or material fingerprints. */
+    public record CourseChoice(String id, String title) {
+        @Override public String toString() { return title; }
     }
 
     public record CourseView(String id, String title, String resumeLessonId, List<LessonView> lessons,

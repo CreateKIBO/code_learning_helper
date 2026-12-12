@@ -6,6 +6,11 @@ import com.codementor.context.ProjectFilePath;
 import com.codementor.context.PsiContextExtractor;
 import com.codementor.history.LearningHistoryService;
 import com.codementor.javaweb.ProjectLearningRulesService;
+import com.codementor.course.ProjectCourseState;
+import com.codementor.learning.memory.LearnerMemoryBridge;
+import com.codementor.learning.memory.LearnerMemoryService;
+import com.codementor.learning.memory.LearnerMemorySelector;
+import com.codementor.learning.memory.LearnerSignal;
 import com.codementor.model.ModelRequestConfig;
 import com.codementor.practice.ExerciseCoordinator;
 import com.codementor.privacy.OutboundRequestGuard;
@@ -194,8 +199,15 @@ public final class ReviewCoordinator implements Disposable {
                                 error == null && profile != null
                                         ? profile
                                         : ProjectProfile.empty());
+        // 学习者记忆只随手动请求附带；保存触发没有预览，不附带也不等待它加载。
+        boolean attachMemory = trigger == Trigger.MANUAL
+                && LearnerMemoryService.getInstance().isAttachEnabled();
+        CompletableFuture<Void> pendingMemory = attachMemory
+                ? LearnerMemoryService.getInstance().core().ready().handle((ignored, error) -> null)
+                : CompletableFuture.completedFuture(null);
         CompletableFuture<Preparation> pendingPreparation =
-                pendingRules.thenCombine(pendingProfile, Preparation::new);
+                pendingRules.thenCombine(pendingProfile, Preparation::new)
+                        .thenCombine(pendingMemory, (preparation, ignored) -> preparation);
         preparationFuture = pendingPreparation;
         pendingPreparation.whenComplete((preparation, error) ->
                 ApplicationManager.getApplication().invokeLater(() -> {
@@ -220,7 +232,9 @@ public final class ReviewCoordinator implements Disposable {
                             requestGeneration,
                             initialStamp,
                             withLearningGoal(prepared ? preparation.rules() : "", learningGoal),
-                            prepared ? preparation.profile() : ProjectProfile.empty());
+                            prepared ? preparation.profile() : ProjectProfile.empty(),
+                            attachMemory,
+                            learningGoal);
                 }));
     }
 
@@ -240,7 +254,10 @@ public final class ReviewCoordinator implements Disposable {
             long requestGeneration,
             long initialStamp,
             String projectRules,
-            ProjectProfile projectProfile) {
+            ProjectProfile projectProfile,
+            boolean attachMemory,
+            String learningGoal) {
+        String activeCourseId = attachMemory ? ProjectCourseState.getInstance(project).activeCourseId() : "";
         AtomicBoolean extractionFailed = new AtomicBoolean(false);
         contextFuture = ReadAction.<ReviewContext>nonBlocking(() -> {
                     try {
@@ -256,9 +273,16 @@ public final class ReviewCoordinator implements Disposable {
                                         context.getJavaWebContext().getRole(),
                                         context.getCode(),
                                         context.getModelContext()));
-                        return context.withProjectRules(projectRules)
+                        ReviewContext prepared = context.withProjectRules(projectRules)
                                 .withReviewMode(mode)
                                 .withProjectKnowledge(projectKnowledge);
+                        if (!attachMemory) return prepared;
+                        // 只用共享层的抽象摘要；无相关条目时不附带，请求与缓存键都与之前一致。
+                        LearnerMemorySelector.Injection memory = LearnerMemoryBridge.selectForReview(
+                                LearnerMemoryService.getInstance().core().snapshot(),
+                                prepared, learningGoal, activeCourseId);
+                        return memory.isEmpty() ? prepared
+                                : prepared.withLearnerMemory(memory.text(), memory.digest());
                     } catch (ProcessCanceledException e) {
                         throw e;
                     } catch (RuntimeException | Error e) {
@@ -423,6 +447,8 @@ public final class ReviewCoordinator implements Disposable {
         LearningHistoryService history = LearningHistoryService.getInstance();
         if (!fromCache) {
             history.recordReview(project, context, suggestions, learningReviewId);
+            // 同一次评审从缓存再次显示时不重复计数。
+            recordLearnerSignals(context, suggestions, learningReviewId);
         }
         history.findReminders(REMINDER_MIN_OCCURRENCES, REMINDER_LIMIT).thenAccept(reminders ->
                 ApplicationManager.getApplication().invokeLater(() -> {
@@ -433,6 +459,21 @@ public final class ReviewCoordinator implements Disposable {
                         currentSession.setKnowledgeReminders(reminders);
                     }
                 }));
+    }
+
+    private void recordLearnerSignals(
+            ReviewContext context, List<Suggestion> suggestions, String learningReviewId) {
+        String courseId = ProjectCourseState.getInstance(project).activeCourseId();
+        String projectKey = LearnerMemoryService.projectKey(project);
+        LearnerMemoryService memory = LearnerMemoryService.getInstance();
+        ReviewSession session = ReviewSession.getInstance(project);
+        for (Suggestion suggestion : suggestions) {
+            // 已被标为误报的建议（例如从缓存恢复时）不再记入。
+            if (session.getFeedback(suggestion.getId()) == FeedbackType.FALSE_POSITIVE) continue;
+            LearnerSignal signal = LearnerMemoryBridge.reviewSignal(
+                    context, suggestion, learningReviewId, courseId);
+            if (signal != null) memory.core().record(signal, projectKey);
+        }
     }
 
     private boolean ensureCodeSendingConsent(

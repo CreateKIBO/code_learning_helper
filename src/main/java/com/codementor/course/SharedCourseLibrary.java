@@ -10,7 +10,6 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 
 import java.nio.file.Path;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * The IDE-wide course library. Large content lives in {@code <config>/codementor/courses/}, outside
@@ -41,11 +40,7 @@ public final class SharedCourseLibrary implements Disposable {
 
     @Override
     public void dispose() {
-        // Writes were accepted before shutdown; give the storage thread a bounded chance to finish them.
-        try {
-            core.flush().get(3, TimeUnit.SECONDS);
-        } catch (Exception error) {
-            LOG.warn("Course library writes did not finish before shutdown", error);
-        }
+        // Drain accepted writes in order without waiting on the IDE dispatch thread.
+        core.flush().whenComplete((ignored, error) -> io.shutdown());
     }
 }

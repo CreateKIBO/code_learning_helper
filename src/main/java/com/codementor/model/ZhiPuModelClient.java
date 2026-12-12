@@ -192,7 +192,8 @@ public final class ZhiPuModelClient implements ReviewService {
                             payload.projectRules(),
                             context.getReviewMode(),
                             context.isTruncated(),
-                            payload.projectKnowledge());
+                            payload.projectKnowledge(),
+                            payload.learnerMemory());
                     String maskedCode = PrivacyFilter.mask(context.getCode());
                     String requestBody = buildRequestBody(
                             config,
@@ -297,7 +298,8 @@ public final class ZhiPuModelClient implements ReviewService {
                             request.getQuestion(),
                             config.teachingLevel(),
                             request.getContext().getJavaWebContext(),
-                            request.getContext().getProjectKnowledge()));
+                            request.getContext().getProjectKnowledge(),
+                            request.getContext().getLearnerMemory()));
                     String body = buildRequestBody(
                             config,
                             PromptBuilder.buildFollowUpSystemPrompt(),

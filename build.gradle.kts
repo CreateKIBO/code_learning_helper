@@ -68,14 +68,12 @@ intellijPlatform {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
         changeNotes = """
-            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-02</h3>
+            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-12</h3>
             <ul>
-                <li>Expanded IntelliJ IDEA installation range to 2023.1–2026.3.</li>
-                <li>Reduced memory usage and UI stutter across the course library cache, review cache, editor listener, floating player, and sidebars.</li>
-                <li>Fixed Bilibili clean-mode video viewport offset when switching episodes and added manual inactive opacity adjustment with live preview.</li>
-                <li>Fixed a Windows IDEA crash when Continue Learning created the floating player’s notes controls.</li>
-                <li>Course progress, notes, subtitles, and tutor conversations are shared across projects; exercise bindings and reports stay per project.</li>
-                <li>Added local video folder course import alongside Bilibili courses in the floating course player.</li>
+                <li>Follow course Q&amp;A in chat bubbles and revisit recurring questions across lessons.</li>
+                <li>Import Markdown, text, DOCX, PPTX, text-based PDF, pasted notes or public Feishu documents. Preview stored sections and code, then include relevant excerpts in course requests.</li>
+                <li>Code reviews and course practice now share learning summaries. Code locations stay local to each project. View or clear both layers from the tool window.</li>
+                <li>Improved narrow sidebar layouts, Chinese PDF extraction and cancellation of background imports.</li>
             </ul>
         """.trimIndent()
 

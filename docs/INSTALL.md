@@ -1,6 +1,6 @@
 # CodeMentor 安装与数据清理指南
 
-适用于 **CodeMentor 1.7.0**，兼容 **IntelliJ IDEA 2023.1–2026.3**（`231`–`263.*`）。
+适用于 **CodeMentor 1.8.0**，兼容 **IntelliJ IDEA 2023.1–2026.3**（`231`–`263.*`）。
 
 ## 运行环境
 
@@ -15,7 +15,7 @@
 
 1. 打开 `Settings / Preferences → Plugins`。
 2. 点击右上角齿轮图标，选择 `Install Plugin from Disk...`。
-3. 选中 `code-mentor-1.7.0.zip` 并按提示重启 IDEA。
+3. 选中 `code-mentor-1.8.0.zip` 并按提示重启 IDEA。
 
 ### 从源码构建
 
@@ -32,7 +32,7 @@ chmod +x ./gradlew
 ./gradlew clean test verifyPluginProjectConfiguration verifyPluginStructure buildPlugin
 ```
 
-构建完成后，安装包位于 `build/distributions/code-mentor-1.7.0.zip`。本地调试可直接运行 `.\gradlew.bat runIde` 启动沙箱 IDEA，不影响日常环境。
+构建完成后，安装包位于 `build/distributions/code-mentor-1.8.0.zip`。本地调试可直接运行 `.\gradlew.bat runIde` 启动沙箱 IDEA，不影响日常环境。
 
 ## 首次配置
 
@@ -44,6 +44,13 @@ chmod +x ./gradlew
 4. 点击「测试连接」，结果会直接显示在设置页底部。测试只发一条最小验证请求，不读取项目代码。
 
 > 接口地址默认要求 HTTPS；若对接本机模型或代理，可手动勾选「允许本机 HTTP 接口」（仅限 `localhost`、`127.0.0.0/8` 和 `::1`）。
+
+## 导入讲义与管理记忆
+
+1. 打开「跟课助手 → 记忆 → 讲义资料 → 导入…」，选择文件或文件夹、粘贴文字 / Markdown，或输入飞书公开链接。支持 `.md`、`.txt`、`.docx`、`.pptx` 和带文字层的 `.pdf`。扫描件需先自行识别文字，受限飞书文档可导出后再导入。
+2. 核对页码、代码缩进和适用课节后确认。选中讲义点「查看」或双击可只读查看已保存的切片。文件和链接可刷新，粘贴内容需重新导入。
+3. 「提问记忆」按课程整理重复问题。「我的卡点」汇总跟课和代码导师的卡点，代码位置只在对应项目显示，也可从「代码导师 → 更多… → 学习记忆… → 查看我的卡点…」进入。
+4. 「附带相关讲义」和「附带学习记忆」默认开启，可分别关闭。学习记忆开关在两个侧栏同步，关闭后仍会在本机记录。课程提问记忆独立于这两个开关。
 
 ## 浮动课程播放器说明
 
@@ -75,12 +82,16 @@ chmod +x ./gradlew
 3. 在 `Settings / Preferences → Tools → CodeMentor` 中关闭功能、撤销已打开项目的授权，并勾选「清除已保存的 API Key」后点 `Apply`。
 4. 在 `Settings / Preferences → Plugins → Installed` 卸载 CodeMentor 并重启 IDEA。
 
+「学习记忆… → 清除学习者记忆」删除跨课程卡点和所有项目的代码位置。「隐私与数据… → 清除全部本地学习记录」还会删除学习历史。两者都保留课程库、提问记忆和讲义。需要清理讲义时可单独移除，移除课程则同时删除该课程的提问记忆和讲义，原文件保留。
+
 ### 手工清理（插件无法打开时兜底）
 
-先完全退出 IntelliJ IDEA，通过 `Help → Diagnostic Tools → Special Files and Folders` 可找到当前 IDE 的 config 和 system 目录：
+先通过 `Help → Diagnostic Tools → Special Files and Folders` 找到当前 IDE 的 config 和 system 目录，完全退出 IDEA 后再清理。
 
 - **应用设置**：config 目录下的 `options/codeMentor.xml`
 - **共享课程库**：config 目录下的 `codementor/courses/`
+  - 每门课的目录包含 `question-memory.json`、`handouts-index.json` 和 `handouts/`。仅删除提问索引后，插件可从保留的问答重建。
+- **学习者记忆**：config 目录下的 `codementor/learner-memory.json`（包括同名 `.tmp` 和 `.unreadable-时间戳` 副本），以及 system 目录下的 `codementor/project-memory/`
 - **播放器偏好**：config 目录下 `options/other.xml` 中以 `CodeMentor.player.` 开头的条目
 - **学习历史**：system 目录下的 `codementor/learning-events.jsonl`（含 `.1` 与 `.rotation.tmp`）
 - **项目画像**：system 目录下的 `codementor/project-profiles/`

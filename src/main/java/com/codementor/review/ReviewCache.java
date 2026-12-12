@@ -87,6 +87,11 @@ public final class ReviewCache {
         feed(digest, config.model());
         feed(digest, config.teachingLevel().name());
         feed(digest, config.promptSchemaVersion());
+        // Only when memory was attached, so keys without it stay exactly as before.
+        if (!context.getLearnerMemoryDigest().isEmpty()) {
+            feed(digest, "learner-memory");
+            feed(digest, context.getLearnerMemoryDigest());
+        }
         return HexFormat.of().formatHex(digest.digest());
     }
 

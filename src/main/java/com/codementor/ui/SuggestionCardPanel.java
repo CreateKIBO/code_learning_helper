@@ -1,5 +1,8 @@
 package com.codementor.ui;
 
+import com.codementor.course.ProjectCourseState;
+import com.codementor.learning.memory.LearnerMemoryBridge;
+import com.codementor.learning.memory.LearnerMemoryService;
 import com.codementor.history.LearningHistoryService;
 import com.codementor.review.FeedbackType;
 import com.codementor.review.FollowUpCoordinator;
@@ -364,6 +367,7 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
 
     private void recordFeedback(FeedbackType feedbackType) {
         ReviewSession session = session();
+        FeedbackType previous = session.getFeedback(suggestion.getId());
         if (session.setFeedback(suggestion.getId(), feedbackType)
                 && session.getContext() != null
                 && session.getContext().getReviewMode() == ReviewMode.REVIEW) {
@@ -373,6 +377,22 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
                     suggestion,
                     feedbackType,
                     session.getLearningReviewId());
+            updateLearnerMemory(session, previous, feedbackType);
+        }
+    }
+
+    /** 误报撤回这条建议在学习者记忆里的贡献；改回非误报时恢复。 */
+    private void updateLearnerMemory(ReviewSession session, FeedbackType previous, FeedbackType current) {
+        String reviewId = session.getLearningReviewId();
+        if (reviewId == null || reviewId.isBlank()) return;
+        String base = LearnerMemoryBridge.reviewSignalId(reviewId, suggestion.getId());
+        LearnerMemoryService memory = LearnerMemoryService.getInstance();
+        String projectKey = LearnerMemoryService.projectKey(project);
+        if (current == FeedbackType.FALSE_POSITIVE) {
+            memory.core().exclude(base, projectKey);
+        } else if (previous == FeedbackType.FALSE_POSITIVE) {
+            memory.core().restore(base, LearnerMemoryBridge.reviewSignal(session.getContext(), suggestion, reviewId,
+                    ProjectCourseState.getInstance(project).activeCourseId()), projectKey);
         }
     }
 

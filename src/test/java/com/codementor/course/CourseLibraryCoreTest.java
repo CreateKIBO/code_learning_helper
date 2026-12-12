@@ -196,8 +196,11 @@ class CourseLibraryCoreTest {
                 assertTrue(file.normalize().startsWith(root), file.toString());
                 if (!file.equals(root)) {
                     String name = file.getFileName().toString();
-                    assertTrue(name.matches("catalog\\.json|notes\\.md|subtitles\\.txt|conversation\\.json|versions\\.json")
-                            || CourseIds.isStorageKey(name), name);
+                    assertTrue(name.matches("catalog\\.json|notes\\.md|subtitles\\.txt|conversation\\.json|versions\\.json"
+                            + "|question-memory\\.json|handouts-index\\.json|handouts")
+                            || CourseIds.isStorageKey(name)
+                            // Handout slices: h + 32 hex digits, checked on their own.
+                            || com.codementor.course.handout.HandoutKeys.isDocFileName(name), name);
                 }
             }
         }

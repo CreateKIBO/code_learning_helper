@@ -1,5 +1,8 @@
 package com.codementor.review;
 
+import com.codementor.learning.memory.LearnerMemoryBridge;
+import com.codementor.learning.memory.LearnerMemoryService;
+import com.codementor.learning.memory.LearnerSignal;
 import com.codementor.CodeMentorService;
 import com.codementor.model.ModelRequestConfig;
 import com.intellij.openapi.Disposable;
@@ -77,6 +80,7 @@ public final class FollowUpCoordinator implements Disposable {
                                     if (!finish(suggestion.getId(), followUp)) return;
                                     session.completeFollowUp(
                                             suggestion.getId(), requestId, answer);
+                                    recordFollowUp(followUp, suggestion, normalizedQuestion, requestId);
                                 });
                             }
 
@@ -90,6 +94,17 @@ public final class FollowUpCoordinator implements Disposable {
                             }
                         });
         followUp.setRequest(handle);
+    }
+
+    /** 追问只作为该知识点的「以前的提问」记下，不改变掌握状态。 */
+    private void recordFollowUp(PendingFollowUp followUp, Suggestion suggestion, String question, String requestId) {
+        if (followUp.context.getReviewMode() != ReviewMode.REVIEW) return;
+        if (ReviewSession.getInstance(project).getFeedback(suggestion.getId()) == FeedbackType.FALSE_POSITIVE) return;
+        LearnerSignal signal = LearnerMemoryBridge.followUpSignal(
+                followUp.context, suggestion, followUp.learningReviewId, question, requestId);
+        if (signal != null) {
+            LearnerMemoryService.getInstance().core().record(signal, LearnerMemoryService.projectKey(project));
+        }
     }
 
     private static void failImmediately(

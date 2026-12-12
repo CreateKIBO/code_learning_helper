@@ -4,6 +4,7 @@ import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.wm.ToolWindow;
+import com.intellij.openapi.wm.ToolWindowManager;
 import com.intellij.openapi.wm.ToolWindowFactory;
 import com.intellij.ui.content.Content;
 import com.intellij.ui.content.ContentFactory;
@@ -44,6 +45,23 @@ public class MentorToolWindowFactory implements ToolWindowFactory, DumbAware {
                 Content selected = manager.getSelectedContent();
                 if (selected == content || selected == courseContent) {
                     properties.setValue(COURSE_TAB_SELECTED, selected == courseContent, false);
+                }
+            }
+        });
+    }
+
+    static void showLearnerMemory(Project project) {
+        if (project.isDisposed()) return;
+        ToolWindow window = ToolWindowManager.getInstance(project).getToolWindow(TOOL_WINDOW_ID);
+        if (window == null) return;
+        window.activate(() -> {
+            if (project.isDisposed()) return;
+            var manager = window.getContentManager();
+            for (Content content : manager.getContents()) {
+                if (content.getComponent() instanceof CourseToolWindowPanel courses) {
+                    manager.setSelectedContent(content);
+                    courses.showLearnerMemory();
+                    return;
                 }
             }
         });

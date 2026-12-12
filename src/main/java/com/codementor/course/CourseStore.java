@@ -29,6 +29,8 @@ final class CourseStore {
     static final String SUBTITLES = "subtitles.txt";
     static final String CONVERSATION = "conversation.json";
     static final String VERSIONS = "versions.json";
+    static final String HANDOUTS_INDEX = "handouts-index.json";
+    static final String HANDOUTS_DIR = "handouts";
     private static final long MAX_FILE = 16L * 1024 * 1024;
 
     /** Attempts for the final replace; Windows virus scanners and indexers briefly lock just-written files. */
@@ -72,6 +74,33 @@ final class CourseStore {
 
     Path courseDir(String courseId) {
         return root.resolve(CourseIds.courseKey(courseId));
+    }
+
+    /** A course-level file (the question memory) next to the course's lesson directories. */
+    Path courseFile(String courseId, String name) {
+        return courseDir(courseId).resolve(name);
+    }
+
+    /** {@code <courseKey>/handouts-index.json}: the course's handout documents and their bindings. */
+    Path handoutsIndex(String courseId) {
+        return courseFile(courseId, HANDOUTS_INDEX);
+    }
+
+    /**
+     * {@code <courseKey>/handouts/<docKey>.json}, two levels below the course directory, within the depth that
+     * {@link #deleteCourse} removes. Only {@code h} + 32 hex digits is accepted as a document key.
+     */
+    Path handoutFile(String courseId, String docKey) {
+        if (!com.codementor.course.handout.HandoutKeys.isDocKey(docKey)) {
+            throw new IllegalArgumentException("Unexpected handout key");
+        }
+        return courseDir(courseId).resolve(HANDOUTS_DIR).resolve(docKey + ".json");
+    }
+
+    /** Deletes a derived file so it is rebuilt from its sources; a later write with any sequence may recreate it. */
+    void delete(Path file) throws IOException {
+        Files.deleteIfExists(file);
+        written.remove(file);
     }
 
     Path lessonFile(String courseId, String lessonId, String name) {
