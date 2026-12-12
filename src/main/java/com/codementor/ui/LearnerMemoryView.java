@@ -26,6 +26,7 @@ import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBList;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTextArea;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBUI;
 
 import javax.swing.BorderFactory;
@@ -36,6 +37,8 @@ import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
+import java.io.IOException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -43,6 +46,8 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
 
 /**
@@ -69,7 +74,8 @@ final class LearnerMemoryView extends JPanel {
     private final LearnerMemoryCore.Listener listener = () -> later(this::load);
 
     private Map<String, List<AnchorView>> anchorsById = Map.of();
-    private boolean loading;
+    private CompletableFuture<?> loading;
+    private Future<?> locating;
     private boolean reloadAfter;
     private boolean disposed;
 
@@ -155,13 +161,14 @@ final class LearnerMemoryView extends JPanel {
     /** Reads entries and this project's anchors on the store's thread. */
     void load() {
         if (disposed) return;
-        if (loading) {
+        if (loading != null) {
             reloadAfter = true;
             return;
         }
-        loading = true;
-        core.view(projectKey).whenComplete((view, error) -> later(() -> {
-            loading = false;
+        var request = core.view(projectKey);
+        loading = request;
+        request.whenComplete((view, error) -> later(() -> {
+            loading = null;
             if (error == null && view != null) render(view);
             else summary.setText("学习记忆暂时读不出来，请查看 IDE 日志。");
             if (reloadAfter) {
@@ -285,8 +292,31 @@ final class LearnerMemoryView extends JPanel {
 
     private void openCode(AnchorView anchor) {
         String base = project.getBasePath();
-        VirtualFile file = base == null ? null
-                : LocalFileSystem.getInstance().findFileByNioFile(Path.of(base).resolve(anchor.filePath()).normalize());
+        if (locating != null) locating.cancel(true);
+        locating = AppExecutorUtil.getAppExecutorService().submit(() -> {
+            Path path = projectFile(base, anchor.filePath());
+            VirtualFile file = path == null ? null : LocalFileSystem.getInstance().findFileByNioFile(path);
+            later(() -> {
+                if (anchor.equals(anchors.getSelectedValue())) openResolvedCode(anchor, file);
+            });
+        });
+    }
+
+    // Treat persisted paths as untrusted, including symlinks that have changed since the review.
+    static Path projectFile(String base, String relative) {
+        if (base == null || base.isBlank() || relative == null || relative.isBlank()) return null;
+        try {
+            Path path = Path.of(relative);
+            if (path.getRoot() != null || path.normalize().startsWith("..")) return null;
+            Path root = Path.of(base).toRealPath();
+            Path file = root.resolve(path).toRealPath();
+            return file.startsWith(root) && !file.equals(root) ? file : null;
+        } catch (IOException | InvalidPathException | SecurityException unavailable) {
+            return null;
+        }
+    }
+
+    private void openResolvedCode(AnchorView anchor, VirtualFile file) {
         if (file == null || !file.isValid()) {
             if (!anchor.lessonId().isBlank()) {
                 openLesson.accept(anchor.courseId(), anchor.lessonId());
@@ -306,12 +336,14 @@ final class LearnerMemoryView extends JPanel {
     }
 
     private void later(Runnable action) {
-        ApplicationManager.getApplication().invokeLater(action, ModalityState.any(), ignored -> disposed);
+        ApplicationManager.getApplication().invokeLater(action, ModalityState.any(), ignored -> disposed || project.isDisposed());
     }
 
     void dispose() {
         disposed = true;
         core.removeListener(listener);
+        if (loading != null) loading.cancel(false);
+        if (locating != null) locating.cancel(true);
         model.removeAll();
         anchorModel.removeAll();
     }

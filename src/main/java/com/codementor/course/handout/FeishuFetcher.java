@@ -82,6 +82,7 @@ public final class FeishuFetcher {
         long deadline = System.nanoTime() + policy.totalTimeout().toNanos();
         URI uri = start;
         for (int hop = 0; ; hop++) {
+            if (cancelled.getAsBoolean()) throw new HandoutException("已取消。");
             Fetched fetched = once(uri, deadline, cancelled);
             int status = fetched.status();
             if (status == 301 || status == 302 || status == 303 || status == 307 || status == 308) {

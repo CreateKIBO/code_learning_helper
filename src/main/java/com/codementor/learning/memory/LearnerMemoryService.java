@@ -13,7 +13,6 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * The learner's own memory across the course tutor and the code mentor. The shared layer lives in the IDE config
@@ -79,11 +78,7 @@ public final class LearnerMemoryService implements Disposable {
     @Override
     public void dispose() {
         // Let queued writes finish instead of dropping them.
+        attachListeners.clear();
         executor.shutdown();
-        try {
-            if (!executor.awaitTermination(2, TimeUnit.SECONDS)) executor.shutdownNow();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-        }
     }
 }

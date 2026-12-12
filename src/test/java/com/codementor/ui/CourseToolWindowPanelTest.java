@@ -289,7 +289,7 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
             var question = (JTextArea) named(panel, "向跟课导师提问");
             question.setText("为什么循环从 0 开始？");
             ((JButton) named(panel, "问导师")).doClick();
-            settle();
+            waitForPreviews(previewed, 1);
             assertEquals("the first request is previewed", 1, previewed.size());
             assertTrue(previewed.get(0).contains("为什么循环从 0 开始？"));
             assertEquals("no stale \"正在…\" status after cancelling", "已取消发送，本次内容没有离开本机。",
@@ -409,7 +409,7 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
             var question = (JTextArea) named(panel, "向跟课导师提问");
             question.setText("循环为什么从 0 开始？");
             ((JButton) named(panel, "问导师")).doClick();
-            settle();
+            waitForPreviews(previewed, 1);
             assertEquals(1, previewed.size());
             assertTrue(previewed.get(0), previewed.get(0).contains("\"handouts\""));
             assertTrue("the whole excerpt is visible in the preview", previewed.get(0).contains("循环变量从 0 开始，因为数组下标从 0 开始。"));
@@ -423,7 +423,7 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
             attach.doClick();
             assertFalse(properties.getBoolean(CourseToolWindowPanel.ATTACH_HANDOUTS_KEY, true));
             ((JButton) named(panel, "问导师")).doClick();
-            settle();
+            waitForPreviews(previewed, 2);
             assertEquals(2, previewed.size());
             assertFalse("switched off: no handouts at all", previewed.get(1).contains("handouts"));
         } finally {
@@ -504,7 +504,107 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         return found;
     }
 
-    public void testHandoutImportButtonOffersFilesOrAPublicFeishuLink() throws Exception {
+    public void testDoubleClickReadsOnlyARealHandoutAndIgnoresLateSelectionChanges() throws Exception {
+        library.handouts().add(courseId, com.codementor.course.handout.HandoutImporter.paste("讲义", "示例内容"),
+                com.codementor.course.handout.HandoutModels.Binding.course()).get(10, TimeUnit.SECONDS);
+        var messages = new java.util.ArrayList<String>();
+        var flow = new HandoutFlow(getProject(), library, messages::add, () -> false);
+        var view = new HandoutListView(library, flow, () -> null);
+        try {
+            view.showCourse(library.course(courseId));
+            settle();
+            var list = (javax.swing.JList<?>) named(view, "这门课的讲义资料");
+            list.setSize(320, 200);
+            for (int y : new int[]{190, 2}) {
+                var event = new java.awt.event.MouseEvent(list, java.awt.event.MouseEvent.MOUSE_CLICKED,
+                        System.currentTimeMillis(), 0, 4, y, 2, false, java.awt.event.MouseEvent.BUTTON1);
+                list.dispatchEvent(event);
+                assertEquals(y == 2, flow.isBusy());
+            }
+            list.clearSelection();
+            settle();
+            assertFalse(flow.isBusy());
+            assertEquals(List.of("正在读取讲义…", "已取消查看讲义。"), messages);
+        } finally {
+            flow.dispose();
+            view.dispose();
+        }
+    }
+
+    public void testWaitingIndicatorHasAccessibleName() {
+        var indicator = new MentorTraceIndicator(false);
+        assertEquals("导师划线", indicator.getAccessibleContext().getAccessibleName());
+        assertFalse(indicator.isRunning());
+    }
+
+    public void testNarrowComposerKeepsAllOptionsAndSendButtonVisible() throws Exception {
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            Container options = named(panel, "附带相关讲义").getParent();
+            Container actions = options.getParent();
+            Container send = named(panel, "问导师").getParent();
+            assertTrue(options.getLayout() instanceof WrapLayout);
+            assertEquals(3, options.getComponentCount());
+            for (int width : new int[]{320, 360, 420}) {
+                actions.setSize(width, 200);
+                actions.doLayout();
+                actions.setSize(width, actions.getPreferredSize().height);
+                actions.doLayout();
+                options.doLayout();
+                for (Component box : options.getComponents()) {
+                    assertTrue(box.getX() + box.getWidth() <= width);
+                    assertTrue(box.getY() + box.getHeight() <= send.getY());
+                }
+                assertEquals(send.getPreferredSize().height, send.getHeight());
+            }
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    public void testLearnerShortcutSelectsBothMemoryTabs() throws Exception {
+        var panel = new CourseToolWindowPanel(getProject());
+        var dialog = new LearnerMemoryDialog(getProject());
+        try {
+            settle();
+            assertNotNull(named(dialog.createCenterPanel(), "查看我的卡点…"));
+            panel.showLearnerMemory();
+            assertTrue(find(panel, CourseMemoryTab.class).isVisible());
+            assertTrue(((javax.swing.JToggleButton) named(panel, "我的卡点")).isSelected());
+            assertTrue(find(panel, LearnerMemoryView.class).isVisible());
+        } finally {
+            dialog.close(0);
+            panel.dispose();
+        }
+    }
+
+    public void testStoredHandoutViewerShowsReadOnlySectionsAndCode() throws Exception {
+        var parsed = com.codementor.course.handout.HandoutImporter.paste("循环",
+                "# 第一节\n循环示例\n```java\nint i = 0;\n```\n# 第二节\n结束条件\n");
+        var doc = library.handouts().add(courseId, parsed,
+                com.codementor.course.handout.HandoutModels.Binding.course()).get(10, TimeUnit.SECONDS);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            HandoutListView view = find(panel, HandoutListView.class);
+            JButton button = (JButton) named(view, "查看");
+            assertFalse(button.isEnabled());
+            ((javax.swing.JList<?>) named(view, "这门课的讲义资料")).setSelectedIndex(0);
+            assertTrue(button.isEnabled());
+            var sections = library.handouts().sections(courseId, doc.docKey()).get(10, TimeUnit.SECONDS);
+            var preview = HandoutImportDialog.previewPanel(sections);
+            var text = (JTextArea) named(preview, "抽取出的正文与代码");
+            assertFalse(text.isEditable());
+            assertTrue(text.getText(), text.getText().contains("int i = 0;"));
+            ((javax.swing.JList<?>) named(preview, "识别出的页码或章节")).setSelectedIndex(1);
+            assertTrue(text.getText(), text.getText().contains("结束条件"));
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    public void testHandoutImportButtonOffersFilesPasteAndPublicLink() throws Exception {
         var panel = new CourseToolWindowPanel(getProject());
         try {
             settle();
@@ -520,7 +620,7 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
             for (Component item : menu.getComponents()) {
                 if (item instanceof javax.swing.JMenuItem menuItem) items.add(menuItem.getText());
             }
-            assertEquals(List.of("文件或文件夹…", "飞书公开链接…"), items);
+            assertEquals(List.of("文件或文件夹…", "粘贴文字 / Markdown…", "飞书公开链接…"), items);
         } finally {
             panel.dispose();
         }

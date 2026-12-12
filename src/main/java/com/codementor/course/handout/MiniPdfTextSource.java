@@ -10,8 +10,8 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -29,18 +29,27 @@ final class MiniPdfTextSource implements PdfTextSource {
     @Override
     public List<Page> read(byte[] pdf, BooleanSupplier cancelled) throws HandoutException {
         try {
-            PdfFilters.Budget budget = new PdfFilters.Budget(PdfFilters.MAX_TOTAL_BYTES);
+            PdfFilters.Budget budget = new PdfFilters.Budget(PdfFilters.MAX_TOTAL_BYTES, cancelled);
+            budget.checkCancelled();
             PdfDocument document = PdfDocument.open(pdf, budget);
             List<PdfDocument.Page> pages = document.pages();
-            Map<Object, PdfFont> fonts = new HashMap<>();
+            Map<Object, PdfFont> fonts = new IdentityHashMap<>();
             List<Page> result = new ArrayList<>();
+            int totalGlyphs = 0;
+            int totalChars = 0;
             for (PdfDocument.Page page : pages) {
                 if (cancelled.getAsBoolean()) throw new HandoutException("已取消。");
-                result.add(new PageReader(document, page, fonts).read());
+                PageReader reader = new PageReader(document, page, fonts);
+                result.add(reader.read());
+                totalGlyphs += reader.glyphs;
+                totalChars += reader.chars;
+                if (totalGlyphs > 2_000_000 || totalChars > 2 * HandoutSlicer.MAX_DOCUMENT_CHARS) {
+                    throw new HandoutException(HandoutException.PDF_LIMIT);
+                }
             }
             return result;
-        } catch (PdfDocument.LimitReached limit) {
-            throw new HandoutException(HandoutException.PDF_LIMIT);
+        } catch (PdfDocument.ParseAborted stopped) {
+            throw (HandoutException) stopped.getCause();
         } catch (StackOverflowError | OutOfMemoryError exhausted) {
             throw new HandoutException(HandoutException.PDF_LIMIT);
         } catch (RuntimeException broken) {
@@ -85,6 +94,7 @@ final class MiniPdfTextSource implements PdfTextSource {
         private final List<String> warnings = new ArrayList<>();
         private final Set<Object> formsInProgress = new HashSet<>();
         private int glyphs;
+        private int chars;
         private int unknown;
         private boolean hasImage;
         private int operations;
@@ -115,6 +125,9 @@ final class MiniPdfTextSource implements PdfTextSource {
                         warn();
                         continue;
                     }
+                    if (out.size() + bytes.length >= PdfFilters.MAX_STREAM_BYTES) {
+                        throw new HandoutException(HandoutException.PDF_LIMIT);
+                    }
                     out.write(bytes, 0, bytes.length);
                     out.write('\n');
                 }
@@ -141,7 +154,8 @@ final class MiniPdfTextSource implements PdfTextSource {
             double wordSpace = 0;
             double scale = 1;
             double leading = 0;
-            Deque<double[]> textStates = new ArrayDeque<>();
+            record TextState(double charSpace, double wordSpace, double scale, double leading, double size, PdfFont font) {}
+            Deque<TextState> textStates = new ArrayDeque<>();
             while (true) {
                 Object token = lexer.next();
                 if (token == null) break;
@@ -149,22 +163,25 @@ final class MiniPdfTextSource implements PdfTextSource {
                     if (operands.size() < 64) operands.add(token);
                     continue;
                 }
+                if ((operations & 1023) == 0) document.checkCancelled();
                 if (++operations > MAX_OPERATIONS_PER_PAGE) throw new HandoutException(HandoutException.PDF_LIMIT);
                 switch (keyword.value()) {
                     case "q" -> {
                         if (stack.size() < 256) {
                             stack.push(ctm);
-                            textStates.push(new double[]{charSpace, wordSpace, scale, leading, size});
+                            textStates.push(new TextState(charSpace, wordSpace, scale, leading, size, font));
                         }
                     }
                     case "Q" -> {
                         if (!stack.isEmpty()) {
                             ctm = stack.pop();
-                            double[] state = textStates.pop();
-                            charSpace = state[0];
-                            wordSpace = state[1];
-                            scale = state[2];
-                            leading = state[3];
+                            TextState state = textStates.pop();
+                            charSpace = state.charSpace();
+                            wordSpace = state.wordSpace();
+                            scale = state.scale();
+                            leading = state.leading();
+                            size = state.size();
+                            font = state.font();
                         }
                     }
                     case "cm" -> ctm = Matrix.of(operands).times(ctm);
@@ -234,29 +251,38 @@ final class MiniPdfTextSource implements PdfTextSource {
             String name = PdfObjects.name(nameValue);
             Map<String, Object> fontsDict = PdfObjects.dict(document.resolve(resources.get("Font")));
             Object reference = fontsDict == null || name == null ? null : fontsDict.get(name);
-            if (reference == null) return PdfFont.unknown();
-            Object key = reference instanceof Ref ? reference : new Object();
+            var key = PdfObjects.dict(document.resolve(reference));
+            if (key == null) return PdfFont.unknown();
             PdfFont cached = fonts.get(key);
             if (cached != null) return cached;
-            PdfFont loaded = PdfFont.load(document, PdfObjects.dict(document.resolve(reference)));
-            if (reference instanceof Ref) fonts.put(key, loaded);
+            if (fonts.size() >= 4096) throw new HandoutException(HandoutException.PDF_LIMIT);
+            PdfFont loaded = PdfFont.load(document, key);
+            fonts.put(key, loaded);
             return loaded;
         }
 
         /** Shows strings (and TJ adjustments); returns the text matrix after them. */
         private Matrix show(List<Object> items, PdfFont font, double size, double charSpace, double wordSpace,
-                            double scale, Matrix tm, Matrix ctm) {
+                            double scale, Matrix tm, Matrix ctm) throws HandoutException {
             Matrix start = tm.times(ctm);
             StringBuilder text = new StringBuilder();
             for (Object item : items) {
                 if (item instanceof Double adjustment) {
+                    if (text.length() > HandoutSlicer.MAX_DOCUMENT_CHARS) throw new HandoutException(HandoutException.PDF_LIMIT);
                     double tx = -adjustment / 1000.0 * size * scale;
                     // A big gap inside TJ is a word break that was not written as a space.
-                    if (adjustment < -250 && text.length() > 0 && text.charAt(text.length() - 1) != ' ') text.append(' ');
+                    if (font.monospace && adjustment < -0.5 * font.typicalWidth) {
+                        int spaces = (int) Math.min(120, Math.round(-adjustment / font.typicalWidth));
+                        text.append(" ".repeat(spaces));
+                    } else if (adjustment < -250 && text.length() > 0 && text.charAt(text.length() - 1) != ' ') {
+                        text.append(' ');
+                    }
                     tm = Matrix.translate(tx, 0).times(tm);
                 } else if (item instanceof Str str) {
                     for (PdfFont.Glyph glyph : font.decode(str.bytes())) {
-                        glyphs++;
+                        if (++glyphs > 1_000_000 || text.length() > HandoutSlicer.MAX_DOCUMENT_CHARS) {
+                            throw new HandoutException(HandoutException.PDF_LIMIT);
+                        }
                         if (glyph.unknown()) unknown++;
                         text.append(glyph.text());
                         double tx = (glyph.width() / 1000.0 * size + charSpace + (glyph.wordSpace() ? wordSpace : 0)) * scale;
@@ -265,6 +291,10 @@ final class MiniPdfTextSource implements PdfTextSource {
                 }
             }
             if (text.length() == 0) return tm;
+            chars += text.length();
+            if (chars > HandoutSlicer.MAX_DOCUMENT_CHARS || runs.size() >= 200_000) {
+                throw new HandoutException(HandoutException.PDF_LIMIT);
+            }
             Matrix end = tm.times(ctm);
             double fontSize = Math.abs(size) * Math.max(start.scaleY(), 1e-6);
             if (fontSize <= 0) fontSize = 1;

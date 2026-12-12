@@ -41,6 +41,7 @@ final class PdfParser {
         int[] pageChars = new int[pages.size()];
         for (int i = 0; i < pages.size(); i++) {
             PdfTextSource.Page page = pages.get(i);
+            if (cancelled.getAsBoolean()) throw new HandoutException("已取消。");
             glyphs += page.glyphs();
             unknown += page.unknownGlyphs();
             anyImage |= page.hasImage();

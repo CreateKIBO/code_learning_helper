@@ -48,20 +48,31 @@ public final class HandoutImporter {
      * hidden files skipped, at most {@link #MAX_FOLDER_FILES} in name order.
      */
     public static List<Path> collect(List<Path> chosen) throws IOException {
+        return collect(chosen, () -> false);
+    }
+
+    public static List<Path> collect(List<Path> chosen, BooleanSupplier cancelled) throws IOException {
         List<Path> files = new ArrayList<>();
         for (Path path : chosen) {
+            if (cancelled.getAsBoolean()) throw new HandoutException("已取消。");
             if (Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
                 try (Stream<Path> walk = Files.walk(path, MAX_FOLDER_DEPTH)) {
-                    walk.filter(file -> Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-                            .filter(file -> !hidden(path, file))
-                            .filter(HandoutImporter::isCandidate)
-                            .sorted()
-                            .forEach(files::add);
+                    var first = new java.util.PriorityQueue<Path>(java.util.Comparator.reverseOrder());
+                    var paths = walk.iterator();
+                    while (paths.hasNext()) {
+                        if (cancelled.getAsBoolean()) throw new HandoutException("已取消。");
+                        Path file = paths.next();
+                        if (!isCandidate(file) || hidden(path, file)
+                                || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) continue;
+                        first.add(file);
+                        if (first.size() > MAX_FOLDER_FILES) first.remove();
+                    }
+                    files.addAll(first.stream().sorted().toList());
                 }
             } else if (Files.isRegularFile(path)) {
                 files.add(path);
             }
-            if (files.size() > MAX_FOLDER_FILES) break;
+            if (files.size() >= MAX_FOLDER_FILES) break;
         }
         return files.size() > MAX_FOLDER_FILES ? List.copyOf(files.subList(0, MAX_FOLDER_FILES)) : List.copyOf(files);
     }
@@ -104,11 +115,12 @@ public final class HandoutImporter {
         String fileHash;
         if (text) {
             byte[] bytes;
-            try {
-                bytes = Files.readAllBytes(file);
+            try (InputStream in = Files.newInputStream(file)) {
+                bytes = in.readNBytes((int) MAX_TEXT_BYTES + 1);
             } catch (IOException unreadable) {
                 throw new HandoutException(HandoutException.UNREADABLE, unreadable);
             }
+            if (bytes.length > MAX_TEXT_BYTES) throw HandoutException.tooLarge("8 MB");
             fileHash = digest(bytes);
             String decoded = TextDecoding.decode(bytes);
             if (TextDecoding.replacementRatio(decoded) > 0.01) warnings.add("部分文字可能乱码，请确认文件编码。");
@@ -116,11 +128,12 @@ public final class HandoutImporter {
         } else {
             if (extension.equals("pdf")) {
                 byte[] bytes;
-                try {
-                    bytes = Files.readAllBytes(file);
+                try (InputStream in = Files.newInputStream(file)) {
+                    bytes = in.readNBytes((int) MAX_PACKAGE_BYTES + 1);
                 } catch (IOException unreadable) {
                     throw new HandoutException(HandoutException.UNREADABLE, unreadable);
                 }
+                if (bytes.length > MAX_PACKAGE_BYTES) throw HandoutException.tooLarge("50 MB");
                 fileHash = digest(bytes);
                 if (cancelled.getAsBoolean()) throw new HandoutException("已取消。");
                 drafts = PdfParser.parse(bytes, warnings, cancelled);

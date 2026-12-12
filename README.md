@@ -3,7 +3,7 @@
   <h1>CodeMentor</h1>
   <p><strong>面向 IntelliJ IDEA 的 Java / JavaWeb 代码导师与浮动跟课播放器</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.7.0-2ea44f" alt="Version 1.7.0" />
+    <img src="https://img.shields.io/badge/version-1.8.0-2ea44f" alt="Version 1.8.0" />
     <img src="https://img.shields.io/badge/IntelliJ%20IDEA-2023.1%E2%80%932026.3-087cfa" alt="IntelliJ IDEA 2023.1–2026.3" />
     <img src="https://img.shields.io/badge/Java-17%2B-orange" alt="Java 17+" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 License" /></a>
@@ -80,6 +80,9 @@ CodeMentor 将 **Java 代码辅导** 与 **课程跟学工具** 整合到 Intell
 ### 2. 跟课助手与浮动课程播放器
 
 - **B 站 & 本地视频双来源**：支持粘贴 B 站单视频、多 P、合集链接，或直接导入本地视频文件/文件夹（递归识别章节、自然排序，并自动匹配同目录 `.srt` / `.vtt` 字幕），也支持手动导入目录。
+- **聊天气泡与提问记忆**：按课节回看问答，在「记忆 → 提问记忆」查看跨课节重复提问的次数和来源。
+- **讲义资料**：支持 Markdown、TXT、DOCX、PPTX、文字版 PDF、粘贴文字和飞书公开链接。可按课节或全课绑定，双击查看章节、页码和代码块。开启「附带相关讲义」后，插件在本机按代码符号和 BM25 检索相关片段。
+- **双层学习者记忆**：代码导师和跟课助手共用卡点摘要，代码位置只留在对应项目的本机缓存中。通过「记忆 → 我的卡点」或代码导师「更多… → 学习记忆… → 查看我的卡点…」回顾、标记掌握或删除。
 - **跨项目共享进度**：课程目录、播放进度、已看标记、笔记、字幕与问答存放在本机共享课程库，切换项目无缝续学；练习方法绑定与练习检查报告按当前项目独立保存。
 - **独立浮动播放器**：点击「继续学习」唤起独立顶层窗口，切标签页、隐藏侧栏或关闭项目均不中断播放。支持：
   - B 站纯净模式（隐藏页头、推荐与评论区）与 B 站原页登录；
@@ -111,11 +114,11 @@ CodeMentor 将 **Java 代码辅导** 与 **课程跟学工具** 整合到 Intell
 | **浮动播放器** | Windows x64 默认使用内置 WebView2；macOS / Linux 或 WebView2 不可用时自动回退至 IDEA 内置 JCEF 或系统浏览器 |
 | **AI 模型（可选）** | 任意 OpenAI 兼容的 Chat Completions 接口与 API Key（仅 AI 辅导与问答需要） |
 
-目前 **2023.1** 和 **2024.1.1** 已通过 Plugin Verifier 二进制兼容性检查。其他版本线的检查由 GitHub Actions 矩阵跟踪。可在 IDEA 的 **Help → About** 查看自己的构建号。[JetBrains 构建号对照表](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)
+各版本线的 Plugin Verifier 二进制兼容性检查由 GitHub Actions 矩阵跟踪。可在 IDEA 的 **Help → About** 查看自己的构建号。[JetBrains 构建号对照表](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)
 
 ### 安装插件
 
-1. 从 [Releases](https://github.com/CreateKIBO/code_learning_helper/releases) 下载最新离线包 `code-mentor-1.7.0.zip`（或按下方[开发者指南](#开发者指南)自行构建）。
+1. 从 [Releases](https://github.com/CreateKIBO/code_learning_helper/releases) 下载最新离线包 `code-mentor-1.8.0.zip`（或按下方[开发者指南](#开发者指南)自行构建）。
 2. 在 IDEA 中打开 `Settings / Preferences → Plugins`，点击右上角 `⚙` 选择 **Install Plugin from Disk...**。
 3. 选中下载的 ZIP 文件，按提示重启 IDEA。
 
@@ -149,10 +152,13 @@ CodeMentor 不包含账号系统、遥测埋点或代码中转服务器，所有
 | 应用设置 | `<IDEA config>/options/codeMentor.xml`（不含 API Key） |
 | API Key | IntelliJ PasswordSafe（服务名 `CodeMentor`） |
 | 共享课程库 | `<IDEA config>/codementor/courses/` |
+| 提问记忆与讲义 | 各课程目录下的 `question-memory.json`、`handouts-index.json` 和 `handouts/` |
+| 跨课程卡点摘要 | `<IDEA config>/codementor/learner-memory.json` |
+| 各项目代码位置 | `<IDEA system>/codementor/project-memory/` |
 | 项目画像 | `<IDEA system>/codementor/project-profiles/`（仅类与方法签名，不含方法体） |
 | 学习统计日志 | `<IDEA system>/codementor/learning-events.jsonl`（带体积上限轮转，不含源码） |
 
-可在侧栏 `更多… → 隐私与数据…` 或 `项目画像…` 中随时撤销授权、清空学习记录或删除画像。完整边界与彻底清理步骤见 [隐私说明](PRIVACY.md) 与 [安装与数据清理指南](docs/INSTALL.md)。
+「附带学习记忆」和「附带相关讲义」默认开启，发送前可在预览中核对摘要和片段。关闭附带不会删除本机数据。可在侧栏 `更多… → 隐私与数据…` 或 `项目画像…` 中随时撤销授权、清空学习记录或删除画像。完整边界与彻底清理步骤见 [隐私说明](PRIVACY.md) 与 [安装与数据清理指南](docs/INSTALL.md)。
 
 ---
 
@@ -184,7 +190,7 @@ GitHub Actions 用 Plugin Verifier 分别检查各 IDEA 功能版本线。也可
 
 已有目标 IDE 时，可用 `-PverificationIdePath=<IDEA 安装目录>` 验证本机安装。
 
-构建完成后，离线安装包生成在 `build/distributions/code-mentor-1.7.0.zip`。启动独立沙箱 IDEA 调试：
+构建完成后，离线安装包生成在 `build/distributions/code-mentor-1.8.0.zip`。启动独立沙箱 IDEA 调试：
 
 ```powershell
 .\gradlew.bat runIde

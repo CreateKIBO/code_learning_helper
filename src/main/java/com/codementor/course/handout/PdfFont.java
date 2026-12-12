@@ -11,6 +11,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.NavigableMap;
+import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 /**
@@ -52,8 +54,8 @@ final class PdfFont {
     private final boolean composite;
     private final int[] codeLengths;
     private final Map<Integer, String> toUnicode;
-    private final List<int[]> unicodeRanges;
-    private final List<String> rangeStarts;
+    private record UnicodeRange(int end, String start) {}
+    private final NavigableMap<Integer, UnicodeRange> unicodeRanges;
     private final String[] simpleEncoding;
     private final Charset cmapCharset;
     private final boolean cmapUtf16;
@@ -63,7 +65,7 @@ final class PdfFont {
     final double typicalWidth;
 
     private PdfFont(String baseName, boolean monospace, boolean composite, int[] codeLengths,
-                    Map<Integer, String> toUnicode, List<int[]> unicodeRanges, List<String> rangeStarts,
+                    Map<Integer, String> toUnicode, NavigableMap<Integer, UnicodeRange> unicodeRanges,
                     String[] simpleEncoding, Charset cmapCharset, boolean cmapUtf16, Map<Integer, Double> widths,
                     double defaultWidth, double typicalWidth) {
         this.baseName = baseName;
@@ -72,7 +74,6 @@ final class PdfFont {
         this.codeLengths = codeLengths;
         this.toUnicode = toUnicode;
         this.unicodeRanges = unicodeRanges;
-        this.rangeStarts = rangeStarts;
         this.simpleEncoding = simpleEncoding;
         this.cmapCharset = cmapCharset;
         this.cmapUtf16 = cmapUtf16;
@@ -83,7 +84,7 @@ final class PdfFont {
 
     /** A font that knows nothing: every code is unknown. Used when a font dictionary is missing. */
     static PdfFont unknown() {
-        return new PdfFont("", false, false, new int[]{1}, Map.of(), List.of(), List.of(), null, null, false,
+        return new PdfFont("", false, false, new int[]{1}, Map.of(), java.util.Collections.emptyNavigableMap(), null, null, false,
                 Map.of(), 500, 500);
     }
 
@@ -103,13 +104,12 @@ final class PdfFont {
 
         // ToUnicode first: it is the most reliable mapping.
         Map<Integer, String> toUnicode = new HashMap<>();
-        List<int[]> ranges = new ArrayList<>();
-        List<String> rangeStarts = new ArrayList<>();
+        NavigableMap<Integer, UnicodeRange> ranges = new TreeMap<>();
         List<Integer> lengths = new ArrayList<>();
         Object cmap = document.resolve(dict.get("ToUnicode"));
         if (cmap instanceof Stream stream) {
             byte[] bytes = document.decode(stream);
-            if (bytes != null) readCMap(bytes, toUnicode, ranges, rangeStarts, lengths);
+            if (bytes != null) readCMap(bytes, toUnicode, ranges, lengths);
         }
 
         Charset charset = null;
@@ -141,6 +141,7 @@ final class PdfFont {
             }
             defaultWidth = missing > 0 ? missing : standardWidth(baseName);
         }
+        document.reserveFontEntries(widths.size() + ranges.size() + toUnicode.size());
         double typical = typicalWidth(widths, defaultWidth);
         boolean equalWidths = !composite && widths.size() >= 10 && widths.values().stream()
                 .filter(width -> width > 0).distinct().count() == 1;
@@ -152,7 +153,7 @@ final class PdfFont {
             codeLengths = composite ? new int[]{2} : new int[]{1};
         }
         if (charset != null) codeLengths = new int[]{1, 2};
-        return new PdfFont(baseName, monospace, composite, codeLengths, toUnicode, ranges, rangeStarts, encoding,
+        return new PdfFont(baseName, monospace, composite, codeLengths, toUnicode, ranges, encoding,
                 charset, utf16, widths, defaultWidth, typical);
     }
 
@@ -181,14 +182,19 @@ final class PdfFont {
 
     private static void readCidWidths(PdfDocument document, List<Object> w, Map<Integer, Double> widths) throws HandoutException {
         int i = 0;
+        int remaining = MAX_CMAP_ENTRIES;
         while (i < w.size()) {
-            if (widths.size() > MAX_CMAP_ENTRIES) throw new HandoutException(HandoutException.PDF_LIMIT);
             int first = (int) PdfObjects.number(document.resolve(w.get(i)), -1);
+            if (first < 0 || first >= MAX_CMAP_ENTRIES) throw new HandoutException(HandoutException.PDF_LIMIT);
             if (i + 1 >= w.size()) break;
             Object second = document.resolve(w.get(i + 1));
             List<Object> list = PdfObjects.array(second);
             if (list != null) {
-                for (int k = 0; k < list.size() && k < MAX_CMAP_ENTRIES; k++) {
+                if (list.size() > remaining || first + list.size() > MAX_CMAP_ENTRIES) {
+                    throw new HandoutException(HandoutException.PDF_LIMIT);
+                }
+                remaining -= list.size();
+                for (int k = 0; k < list.size(); k++) {
                     widths.put(first + k, PdfObjects.number(document.resolve(list.get(k)), 0));
                 }
                 i += 2;
@@ -196,7 +202,10 @@ final class PdfFont {
                 if (i + 2 >= w.size()) break;
                 int last = (int) PdfObjects.number(second, -1);
                 double width = PdfObjects.number(document.resolve(w.get(i + 2)), 0);
-                if (last - first > MAX_CMAP_ENTRIES) throw new HandoutException(HandoutException.PDF_LIMIT);
+                if (last < first || last >= MAX_CMAP_ENTRIES || last - first >= remaining) {
+                    throw new HandoutException(HandoutException.PDF_LIMIT);
+                }
+                remaining -= last - first + 1;
                 for (int code = first; code <= last; code++) widths.put(code, width);
                 i += 3;
             }
@@ -248,7 +257,7 @@ final class PdfFont {
     }
 
     /** Reads bfchar / bfrange / codespacerange of a ToUnicode CMap. */
-    static void readCMap(byte[] bytes, Map<Integer, String> chars, List<int[]> ranges, List<String> starts,
+    private static void readCMap(byte[] bytes, Map<Integer, String> chars, NavigableMap<Integer, UnicodeRange> ranges,
                          List<Integer> lengths) throws HandoutException {
         PdfLexer lexer = new PdfLexer(bytes, true);
         List<Object> operands = new ArrayList<>();
@@ -257,6 +266,7 @@ final class PdfFont {
             Object token = lexer.next();
             if (token == null) break;
             if (!(token instanceof Keyword keyword)) {
+                if (operands.size() >= 3 * MAX_CMAP_ENTRIES) throw new HandoutException(HandoutException.PDF_LIMIT);
                 operands.add(token);
                 continue;
             }
@@ -284,15 +294,17 @@ final class PdfFont {
                         int from = code(low.bytes());
                         int to = code(high.bytes());
                         Object target = operands.get(i + 2);
-                        if (++entries > MAX_CMAP_ENTRIES || to - from > MAX_CMAP_ENTRIES) {
+                        if (++entries > MAX_CMAP_ENTRIES || to < from || (long) to - from >= MAX_CMAP_ENTRIES) {
                             throw new HandoutException(HandoutException.PDF_LIMIT);
                         }
                         if (target instanceof Str start) {
-                            ranges.add(new int[]{from, to});
-                            starts.add(utf16(start.bytes()));
+                            ranges.put(from, new UnicodeRange(to, utf16(start.bytes())));
                         } else if (PdfObjects.array(target) != null) {
                             List<Object> list = PdfObjects.array(target);
-                            for (int k = 0; k < list.size() && from + k <= to; k++) {
+                            int count = Math.min(list.size(), to - from + 1);
+                            entries += count - 1;
+                            if (entries > MAX_CMAP_ENTRIES) throw new HandoutException(HandoutException.PDF_LIMIT);
+                            for (int k = 0; k < count; k++) {
                                 if (list.get(k) instanceof Str each) chars.put(from + k, utf16(each.bytes()));
                             }
                         }
@@ -311,7 +323,8 @@ final class PdfFont {
         return value;
     }
 
-    private static String utf16(byte[] bytes) {
+    private static String utf16(byte[] bytes) throws HandoutException {
+        if (bytes.length > 512) throw new HandoutException(HandoutException.PDF_LIMIT);
         if (bytes.length == 1) return String.valueOf((char) (bytes[0] & 0xFF));
         return new String(bytes, StandardCharsets.UTF_16BE);
     }
@@ -319,16 +332,14 @@ final class PdfFont {
     private String mapped(int code) {
         String text = toUnicode.get(code);
         if (text != null) return text;
-        for (int i = 0; i < unicodeRanges.size(); i++) {
-            int[] range = unicodeRanges.get(i);
-            if (code >= range[0] && code <= range[1]) {
-                String start = rangeStarts.get(i);
-                if (start.isEmpty()) return null;
-                char last = (char) (start.charAt(start.length() - 1) + (code - range[0]));
-                return start.substring(0, start.length() - 1) + last;
-            }
-        }
-        return null;
+        var entry = unicodeRanges.floorEntry(code);
+        if (entry == null || code > entry.getValue().end()) return null;
+        String start = entry.getValue().start();
+        if (start.isEmpty()) return null;
+        int last = start.codePointBefore(start.length());
+        int next = last + (code - entry.getKey());
+        if (!Character.isValidCodePoint(next) || (next >= 0xD800 && next <= 0xDFFF)) return null;
+        return start.substring(0, start.length() - Character.charCount(last)) + Character.toString(next);
     }
 
     private boolean hasToUnicode() {
@@ -336,7 +347,9 @@ final class PdfFont {
     }
 
     /** Splits a shown string into glyphs. */
-    List<Glyph> decode(byte[] bytes) {
+    List<Glyph> decode(byte[] bytes) throws HandoutException {
+        if (bytes.length > 262_144) throw new HandoutException(HandoutException.PDF_LIMIT);
+        int chars = 0;
         List<Glyph> glyphs = new ArrayList<>();
         int pos = 0;
         while (pos < bytes.length) {
@@ -358,6 +371,8 @@ final class PdfFont {
             double width = widths.getOrDefault(code, defaultWidth);
             boolean space = length == 1 && code == 32;
             boolean unknown = text == null;
+            chars += unknown ? 0 : text.length();
+            if (chars > HandoutSlicer.MAX_DOCUMENT_CHARS) throw new HandoutException(HandoutException.PDF_LIMIT);
             glyphs.add(new Glyph(unknown ? "" : text, width, unknown, space));
             pos += length;
         }

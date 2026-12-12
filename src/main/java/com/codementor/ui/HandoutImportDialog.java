@@ -110,7 +110,14 @@ final class HandoutImportDialog extends DialogWrapper {
         }
         root.add(header, BorderLayout.NORTH);
 
-        JBList<Section> sections = new JBList<>(parsed.sections());
+        root.add(previewPanel(parsed.sections()), BorderLayout.CENTER);
+        if (binding != null) root.add(binding, BorderLayout.SOUTH);
+        root.setPreferredSize(JBUI.size(780, 500));
+        return root;
+    }
+
+    static JComponent previewPanel(List<Section> items) {
+        JBList<Section> sections = new JBList<>(items);
         sections.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         sections.setCellRenderer(SimpleListCellRenderer.create("", section ->
                 section.locator + (section.heading.isBlank() ? "" : "  " + section.heading)
@@ -126,14 +133,34 @@ final class HandoutImportDialog extends DialogWrapper {
             preview.setText(selected == null ? "" : selected.locator + "\n\n" + selected.rendered());
             preview.setCaretPosition(0);
         });
-        if (!parsed.sections().isEmpty()) sections.setSelectedIndex(0);
+        if (!items.isEmpty()) sections.setSelectedIndex(0);
         JBSplitter splitter = new JBSplitter(false, 0.32f);
         splitter.setFirstComponent(new JBScrollPane(sections));
         splitter.setSecondComponent(new JBScrollPane(preview));
-        root.add(splitter, BorderLayout.CENTER);
-        if (binding != null) root.add(binding, BorderLayout.SOUTH);
-        root.setPreferredSize(JBUI.size(780, 500));
-        return root;
+        splitter.setPreferredSize(JBUI.size(780, 500));
+        return splitter;
+    }
+
+    static final class Viewer extends DialogWrapper {
+        private final List<Section> items;
+
+        Viewer(Project project, String title, List<Section> items) {
+            super(project, true);
+            this.items = items;
+            setTitle("查看讲义 · " + title);
+            setOKButtonText("关闭");
+            init();
+        }
+
+        @Override
+        protected JComponent createCenterPanel() {
+            return previewPanel(items);
+        }
+
+        @Override
+        protected Action[] createActions() {
+            return new Action[]{getOKAction()};
+        }
     }
 
     static String summary(Parsed parsed) {

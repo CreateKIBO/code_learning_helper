@@ -46,11 +46,15 @@ final class PdfLayout {
         boolean monospace = true;
         double fontSize = 0;
         double charWidth = 0;
+        boolean comment = false;
         for (PdfTextSource.Run run : group) {
-            monospace &= run.monospace();
+            if (run.monospace() && run.text().contains("//")) comment = true;
+            // Office often substitutes a proportional CJK font inside a monospace Java comment.
+            if (!comment && !run.monospace() && run.text().chars().anyMatch(c -> c > 32 && c < 127)) monospace = false;
             fontSize = Math.max(fontSize, run.fontSize());
             if (run.monospace() && charWidth <= 0) charWidth = run.charWidth();
         }
+        monospace &= charWidth > 0;
         if (charWidth <= 0) charWidth = group.get(0).charWidth() > 0 ? group.get(0).charWidth() : fontSize * 0.6;
         StringBuilder text = new StringBuilder();
         double end = group.get(0).x();

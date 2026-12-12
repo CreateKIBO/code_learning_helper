@@ -19,6 +19,7 @@ import java.util.Map;
  */
 final class PdfLexer {
     static final int MAX_DEPTH = 64;
+    private int nestedTokens;
     private static final Object END_ARRAY = new Object();
     private static final Object END_DICT = new Object();
 
@@ -76,8 +77,14 @@ final class PdfLexer {
     }
 
     private Object next(int depth) throws HandoutException {
-        if (depth > MAX_DEPTH) throw new HandoutException(HandoutException.PDF_LIMIT);
+        if (depth > MAX_DEPTH || (depth > 0 && ++nestedTokens > 500_000)) {
+            throw new HandoutException(HandoutException.PDF_LIMIT);
+        }
         skipSpace();
+        while (pos < end && (data[pos] == '{' || data[pos] == '}' || data[pos] == ')')) {
+            pos++;
+            skipSpace();
+        }
         if (pos >= end) return null;
         int b = data[pos] & 0xFF;
         switch (b) {
@@ -123,10 +130,6 @@ final class PdfLexer {
             case '>' -> {
                 pos += pos + 1 < end && data[pos + 1] == '>' ? 2 : 1;
                 return END_DICT;
-            }
-            case '{', '}', ')' -> {
-                pos++;
-                return next(depth);
             }
             default -> {
                 if (b == '+' || b == '-' || b == '.' || (b >= '0' && b <= '9')) return number();

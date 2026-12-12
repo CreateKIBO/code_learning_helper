@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BooleanSupplier;
 import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 
@@ -27,9 +28,19 @@ final class PdfFilters {
     /** Decoded bytes left for the whole document. */
     static final class Budget {
         private long left;
+        private final BooleanSupplier cancelled;
 
         Budget(long total) {
+            this(total, () -> false);
+        }
+
+        Budget(long total, BooleanSupplier cancelled) {
             left = total;
+            this.cancelled = cancelled;
+        }
+
+        void checkCancelled() throws HandoutException {
+            if (cancelled.getAsBoolean()) throw new HandoutException("已取消。");
         }
 
         void spend(long bytes) throws HandoutException {
@@ -57,16 +68,22 @@ final class PdfFilters {
             for (int i = 0; i < filters.size(); i++) params.add(list != null && i < list.size() ? list.get(i) : null);
         }
         byte[] data = stream.raw();
+        if (filters.isEmpty()) {
+            if (data.length > MAX_STREAM_BYTES) throw new HandoutException(HandoutException.PDF_LIMIT);
+            budget.spend(data.length);
+        }
         for (int i = 0; i < filters.size(); i++) {
+            budget.checkCancelled();
             String name = PdfObjects.name(resolver.apply(filters.get(i)));
             Map<String, Object> param = PdfObjects.dict(resolver.apply(params.get(i)));
-            if (name == null) continue;
+            if (name == null) throw new Unsupported("invalid filter");
             data = switch (name) {
                 case "FlateDecode", "Fl" -> predict(inflate(data, budget), param);
                 case "ASCIIHexDecode", "AHx" -> asciiHex(data);
-                case "ASCII85Decode", "A85" -> ascii85(data);
+                case "ASCII85Decode", "A85" -> ascii85(data, budget);
                 default -> throw new Unsupported(name);
             };
+            if (name.equals("ASCIIHexDecode") || name.equals("AHx")) budget.spend(data.length);
             if (data.length > MAX_STREAM_BYTES) throw new HandoutException(HandoutException.PDF_LIMIT);
         }
         return data;
@@ -80,6 +97,7 @@ final class PdfFilters {
             byte[] buffer = new byte[65_536];
             int idle = 0;
             while (!inflater.finished()) {
+                budget.checkCancelled();
                 int n;
                 try {
                     n = inflater.inflate(buffer);
@@ -102,22 +120,25 @@ final class PdfFilters {
     }
 
     /** PNG predictors (10–15), as used by xref and object streams. Other predictors are left as decoded. */
-    static byte[] predict(byte[] data, Map<String, Object> param) {
+    static byte[] predict(byte[] data, Map<String, Object> param) throws Unsupported {
         if (param == null) return data;
         int predictor = (int) PdfObjects.number(param.get("Predictor"), 1);
         if (predictor < 10) return data;
         int colors = Math.max(1, (int) PdfObjects.number(param.get("Colors"), 1));
         int bits = Math.max(1, (int) PdfObjects.number(param.get("BitsPerComponent"), 8));
         int columns = Math.max(1, (int) PdfObjects.number(param.get("Columns"), 1));
-        int bpp = Math.max(1, colors * bits / 8);
-        int rowLength = (columns * colors * bits + 7) / 8;
-        if (rowLength <= 0 || rowLength > MAX_STREAM_BYTES) return data;
+        if (predictor > 15 || colors > 32 || bits > 16) throw new Unsupported("PNG predictor");
+        int bpp = (colors * bits + 7) / 8;
+        long rowBytes = ((long) columns * colors * bits + 7) / 8;
+        if (rowBytes >= data.length || data.length % (rowBytes + 1) != 0) throw new Unsupported("PNG row");
+        int rowLength = (int) rowBytes;
         ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
         byte[] previous = new byte[rowLength];
         byte[] row = new byte[rowLength];
         int pos = 0;
         while (pos + 1 + rowLength <= data.length) {
             int type = data[pos++] & 0xFF;
+            if (type > 4) throw new Unsupported("PNG filter");
             System.arraycopy(data, pos, row, 0, rowLength);
             pos += rowLength;
             for (int i = 0; i < rowLength; i++) {
@@ -168,17 +189,19 @@ final class PdfFilters {
         return out.toByteArray();
     }
 
-    static byte[] ascii85(byte[] data) {
+    static byte[] ascii85(byte[] data, Budget budget) throws HandoutException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(data.length);
         long tuple = 0;
         int count = 0;
         int start = 0;
         if (data.length >= 2 && data[0] == '<' && data[1] == '~') start = 2;
         for (int i = start; i < data.length; i++) {
+            if (out.size() > MAX_STREAM_BYTES) throw new HandoutException(HandoutException.PDF_LIMIT);
             int b = data[i] & 0xFF;
             if (b == '~') break;
             if (PdfLexer.isSpace(b)) continue;
             if (b == 'z' && count == 0) {
+                budget.spend(4);
                 out.write(0);
                 out.write(0);
                 out.write(0);
@@ -188,12 +211,14 @@ final class PdfFilters {
             if (b < '!' || b > 'u') continue;
             tuple = tuple * 85 + (b - '!');
             if (++count == 5) {
+                budget.spend(4);
                 for (int shift = 24; shift >= 0; shift -= 8) out.write((int) (tuple >> shift) & 0xFF);
                 tuple = 0;
                 count = 0;
             }
         }
         if (count > 1) {
+            budget.spend(count - 1);
             for (int i = count; i < 5; i++) tuple = tuple * 85 + 84;
             for (int k = 0; k < count - 1; k++) out.write((int) (tuple >> (24 - 8 * k)) & 0xFF);
         }

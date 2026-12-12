@@ -99,6 +99,54 @@ class PdfParserTest {
     }
 
     @Test
+    void mixedJavaCommentsAndArrayRangesSurviveBrokenCompressedXref() throws Exception {
+        String content = "BT /F2 10 Tf 72 700 Td (public class Demo {) Tj 0 -12 Td "
+                + "[-2400 (int count = 0; // )] TJ /F3 10 Tf <01000101010201030105> Tj "
+                + "0 -12 Td /F2 10 Tf (}) Tj ET";
+        byte[] bytes = PdfFixtures.document(List.of(PageSpec.text(content)), Xref.STREAM, true, true, "");
+        String pdf = new String(bytes, StandardCharsets.ISO_8859_1);
+        for (String input : List.of(pdf, pdf.substring(0, pdf.lastIndexOf("startxref")))) {
+            var parsed = HandoutImporter.read(write(dir, "混排.pdf", input.getBytes(StandardCharsets.ISO_8859_1)));
+            assertEquals("public class Demo {\n    int count = 0; // 中文𠀀fi" + Character.toString(0x20400) + "\n}",
+                    parsed.sections().get(0).codeBlocks.get(0).code);
+        }
+    }
+
+    @Test
+    void packedPngSubFilterRoundsPixelWidthUpAndRejectsImpossibleRows() throws Exception {
+        var params = java.util.Map.<String, Object>of("Predictor", 15d, "Colors", 3d,
+                "BitsPerComponent", 4d, "Columns", 2d);
+        var stream = new PdfObjects.Stream(java.util.Map.of("Filter", new PdfObjects.Name("FlateDecode"),
+                "DecodeParms", params), PdfFixtures.deflate(new byte[]{1, 4, 5, 3, 2, 1, 2, 3}));
+        byte[] decoded = PdfFilters.decode(stream, value -> value, new PdfFilters.Budget(128));
+        assertTrue(Arrays.equals(new byte[]{4, 5, 7, 5, 7, 10}, decoded));
+        assertThrows(PdfFilters.Unsupported.class, () -> PdfFilters.predict(new byte[4],
+                java.util.Map.of("Predictor", 12d, "Columns", 2147483647d)));
+    }
+
+    @Test
+    void repeatedRawStreamsAndAscii85ExpansionSpendTheBudget() throws Exception {
+        var budget = new PdfFilters.Budget(7);
+        var stream = new PdfObjects.Stream(java.util.Map.of(), new byte[4]);
+        PdfFilters.decode(stream, value -> value, budget);
+        assertThrows(HandoutException.class, () -> PdfFilters.decode(stream, value -> value, budget));
+        assertThrows(HandoutException.class, () -> PdfFilters.ascii85(new byte[]{'z', 'z'}, new PdfFilters.Budget(7)));
+    }
+
+    @Test
+    void invalidCidWidthRangeCannotWrapTheLoopCounter() {
+        var pdf = new PdfFixtures();
+        pdf.add("<</Type/Catalog/Pages 2 0 R>>");
+        pdf.add("<</Type/Pages/Kids[3 0 R]/Count 1>>");
+        pdf.add("<</Type/Page/Contents 4 0 R/Resources<</Font<</F 5 0 R>>>>>>");
+        pdf.stream("", "BT /F 10 Tf <0001> Tj ET".getBytes(StandardCharsets.US_ASCII), true);
+        pdf.add("<</Type/Font/Subtype/Type0/DescendantFonts[<</W[2147483647 2147483647 600]>>]>>");
+        var error = assertThrows(HandoutException.class,
+                () -> new MiniPdfTextSource().read(pdf.build(1, Xref.TABLE, ""), () -> false));
+        assertEquals(HandoutException.PDF_LIMIT, error.getMessage());
+    }
+
+    @Test
     void wordGapsInTjArraysAndSeparateRunsBecomeSpaces() throws Exception {
         String content = "BT /F1 11 Tf 72 700 Td [(Hel) -20 (lo) -400 (World)] TJ ET\n"
                 + "BT /F1 11 Tf 72 680 Td (left) Tj ET BT /F1 11 Tf 120 680 Td (right) Tj ET\n"
@@ -208,6 +256,18 @@ class PdfParserTest {
         HandoutException nested = assertThrows(HandoutException.class,
                 () -> new PdfLexer(deep.getBytes(StandardCharsets.ISO_8859_1), false).next());
         assertEquals(HandoutException.PDF_LIMIT, nested.getMessage());
+    }
+
+    @Test
+    void cancellationStopsDuringInflationAndFolderTraversal() throws Exception {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var budget = new PdfFilters.Budget(1_000_000, () -> calls.incrementAndGet() == 2);
+        var error = assertThrows(HandoutException.class,
+                () -> PdfFilters.inflate(PdfFixtures.deflate(new byte[200_000]), budget));
+        assertEquals("已取消。", error.getMessage());
+        calls.set(0);
+        assertThrows(HandoutException.class,
+                () -> HandoutImporter.collect(List.of(dir), () -> calls.incrementAndGet() == 2));
     }
 
     @Test

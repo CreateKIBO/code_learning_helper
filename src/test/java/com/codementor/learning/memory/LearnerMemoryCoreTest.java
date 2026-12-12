@@ -304,6 +304,24 @@ class LearnerMemoryCoreTest {
     }
 
     @Test
+    void cancelledViewSkipsTheQueuedDiskRead() {
+        var tasks = new ArrayList<Runnable>();
+        var memory = new LearnerMemoryCore(root.resolve("learner-memory.json"), root.resolve("projects"),
+                tasks::add, Runnable::run, clock::incrementAndGet, errors::add);
+        var read = memory.view("project");
+        assertTrue(read.cancel(false));
+        tasks.forEach(Runnable::run);
+        assertTrue(read.isCancelled());
+        // A cancelled read must not have initialized the shared store.
+        tasks.clear();
+        var ready = memory.ready();
+        assertFalse(ready.isDone());
+        tasks.forEach(Runnable::run);
+        assertTrue(ready.isDone());
+        assertTrue(errors.isEmpty());
+    }
+
+    @Test
     void clearingRemovesBothLayersAndNothingElse() throws Exception {
         Path config = root.resolve("config/codementor");
         Path system = root.resolve("system/codementor");
@@ -317,7 +335,11 @@ class LearnerMemoryCoreTest {
         assertTrue(Files.exists(config.resolve("learner-memory.json")));
         assertTrue(Files.exists(core.projectFile("/projects/a")));
 
+        Path damaged = Files.writeString(config.resolve("learner-memory.json.unreadable-1234"), "broken");
+        Path unrelated = Files.writeString(config.resolve("learner-memory.json.unreadable-notes"), "keep");
         core.clearAll().get(5, TimeUnit.SECONDS);
+        assertFalse(Files.exists(damaged));
+        assertTrue(Files.exists(unrelated));
         assertTrue(core.snapshot().isEmpty());
         assertFalse(Files.exists(config.resolve("learner-memory.json")));
         assertFalse(Files.exists(system.resolve("project-memory")));

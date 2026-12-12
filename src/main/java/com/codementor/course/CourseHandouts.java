@@ -109,7 +109,8 @@ public final class CourseHandouts {
      * course has no handouts. {@code code} is the attached Java code whose names count as exact matches.
      */
     public CompletableFuture<List<HandoutExcerpt>> recall(String courseId, String lessonId, String query, String code) {
-        return onStorage(() -> {
+        CompletableFuture<List<HandoutExcerpt>> request = new CompletableFuture<>();
+        return onStorage(request, () -> {
             Index index = loadIndex(courseId);
             List<DocEntry> entries;
             synchronized (core.lock()) {
@@ -117,11 +118,12 @@ public final class CourseHandouts {
             }
             List<HandoutRecall.Source> sources = new ArrayList<>();
             for (DocEntry entry : entries) {
+                if (request.isCancelled()) return List.of();
                 Document document = loadDocument(courseId, entry.docKey);
                 if (document == null) continue;
                 sources.add(new HandoutRecall.Source(entry.docKey, entry.title, entry.binding.copy(), document.sections));
             }
-            return HandoutRecall.recall(sources, lessonId, query, code);
+            return HandoutRecall.recall(sources, lessonId, query, code, request::isCancelled);
         });
     }
 
@@ -262,8 +264,12 @@ public final class CourseHandouts {
     }
 
     private <T> CompletableFuture<T> onStorage(StorageTask<T> task) {
-        CompletableFuture<T> future = new CompletableFuture<>();
+        return onStorage(new CompletableFuture<>(), task);
+    }
+
+    private <T> CompletableFuture<T> onStorage(CompletableFuture<T> future, StorageTask<T> task) {
         core.io().execute(() -> {
+            if (future.isCancelled()) return;
             try {
                 future.complete(task.run());
             } catch (IllegalArgumentException | IllegalStateException refused) {

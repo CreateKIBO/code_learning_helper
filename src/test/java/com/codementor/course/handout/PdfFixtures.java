@@ -174,6 +174,13 @@ final class PdfFixtures {
                 <FF00> <FFEF> <FF00>
                 <2460> <2461> [<2460> <2461>]
                 endbfrange
+                2 beginbfrange
+                <0100> <0101> [<4E2D> <6587>]
+                <0102> <0103> [<D840DC00> <00660069>]
+                endbfrange
+                1 beginbfrange
+                <0104> <0105> <D840DFFF>
+                endbfrange
                 endcmap
                 CMapName currentdict /CMap defineresource pop
                 end

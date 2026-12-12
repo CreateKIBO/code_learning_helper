@@ -54,16 +54,19 @@ final class CourseMemoryTab extends JPanel {
         add(content, BorderLayout.CENTER);
         handoutsButton.addActionListener(event -> cards.show(content, HANDOUTS));
         questionsButton.addActionListener(event -> cards.show(content, QUESTIONS));
-        learnerButton.addActionListener(event -> {
-            cards.show(content, LEARNER);
-            learner.load();
-        });
+        learnerButton.addActionListener(event -> showLearner());
         cards.show(content, HANDOUTS);
     }
 
     void showCourse(@Nullable CourseView course) {
         handouts.showCourse(course);
         questions.showCourse(course);
+    }
+
+    void showLearner() {
+        learnerButton.setSelected(true);
+        cards.show(content, LEARNER);
+        learner.load();
     }
 
     void showHandouts() {

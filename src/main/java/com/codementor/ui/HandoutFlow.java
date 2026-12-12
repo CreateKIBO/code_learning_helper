@@ -23,6 +23,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,6 +47,18 @@ final class HandoutFlow {
     private final Consumer<String> status;
     private final BooleanSupplier disposed;
     private boolean busy;
+    private volatile ProgressIndicator active;
+    private CompletableFuture<List<Section>> reading;
+
+    void dispose() {
+        ProgressIndicator indicator = active;
+        if (indicator != null) indicator.cancel();
+        if (reading != null) reading.cancel(false);
+    }
+
+    private boolean expired() {
+        return disposed.getAsBoolean() || project.isDisposed();
+    }
 
     HandoutFlow(Project project, CourseLibraryCore library, Consumer<String> status, BooleanSupplier disposed) {
         this.project = project;
@@ -87,7 +100,7 @@ final class HandoutFlow {
         }
         Binding initial = lessonId == null ? Binding.course() : Binding.lessons(List.of(lessonId));
         busy = true;
-        background("正在查找讲义文件…", indicator -> HandoutImporter.collect(paths), files -> {
+        background("正在查找讲义文件…", indicator -> HandoutImporter.collect(paths, cancelled(indicator)), files -> {
             if (files.isEmpty()) {
                 finish("所选位置没有 .md、.txt、.docx、.pptx 或 .pdf 讲义。");
                 return;
@@ -214,6 +227,8 @@ final class HandoutFlow {
      */
     private void linkFailed(CourseView course, @Nullable String lessonId, Throwable error, @Nullable String keptTitle) {
         busy = false;
+        if (reading != null) reading.cancel(false);
+        reading = null;
         String reason = message(error);
         String kept = keptTitle == null ? "" : "\n\n《" + keptTitle + "》已导入的内容保持不变。";
         if (!(error instanceof HandoutLinkException link) || !link.suggestsFallback()) {
@@ -229,6 +244,23 @@ final class HandoutFlow {
 
     // ------------------------------------------------------------------ manage
 
+    void view(CourseView course, DocView doc, BooleanSupplier stillSelected) {
+        if (busy) return;
+        busy = true;
+        status.accept("正在读取讲义…");
+        reading = library.handouts().sections(course.id(), doc.docKey());
+        store(reading, sections -> {
+            if (!stillSelected.getAsBoolean()) {
+                finish("已取消查看讲义。");
+            } else if (sections.isEmpty()) {
+                finish("没有可查看的切片，请刷新或重新导入讲义。");
+            } else {
+                finish("已读取讲义《" + doc.title() + "》。");
+                new HandoutImportDialog.Viewer(project, doc.title(), sections).show();
+            }
+        }, this::fail);
+    }
+
     /** Reads the original file again, shows what changed and replaces the stored sections on confirmation. */
     void refresh(CourseView course, DocView doc) {
         if (busy) return;
@@ -241,14 +273,14 @@ final class HandoutFlow {
             return;
         }
         busy = true;
-        Path source = Path.of(doc.sourcePath());
-        CompletableFuture<List<Section>> stored = library.handouts().sections(course.id(), doc.docKey());
+        reading = library.handouts().sections(course.id(), doc.docKey());
         background("正在重新读取《" + doc.title() + "》…", indicator -> {
+            Path source = Path.of(doc.sourcePath());
             if (!java.nio.file.Files.isRegularFile(source)) {
                 throw new HandoutException("原文件已不在 " + source + "，可以改回原位置，或移除后重新导入。");
             }
             return HandoutImporter.read(source, cancelled(indicator));
-        }, parsed -> confirmRefresh(course, doc, stored, parsed), this::fail);
+        }, parsed -> confirmRefresh(course, doc, reading, parsed), this::fail);
     }
 
     /** Fetches the link again; on failure the stored sections are left exactly as they were. */
@@ -261,17 +293,22 @@ final class HandoutFlow {
             return;
         }
         busy = true;
-        CompletableFuture<List<Section>> stored = library.handouts().sections(course.id(), doc.docKey());
+        reading = library.handouts().sections(course.id(), doc.docKey());
         background("正在重新读取《" + doc.title() + "》…",
                 indicator -> HandoutImporter.readLink(link, new FeishuFetcher(), cancelled(indicator)),
-                parsed -> confirmRefresh(course, doc, stored, parsed),
+                parsed -> confirmRefresh(course, doc, reading, parsed),
                 error -> linkFailed(course, null, error, doc.title()));
     }
 
     private void confirmRefresh(CourseView course, DocView doc, CompletableFuture<List<Section>> stored, Parsed parsed) {
-        stored.whenComplete((sections, error) -> onEdt(() -> {
+        var comparison = stored.handleAsync((sections, error) -> changes(sections, parsed),
+                AppExecutorUtil.getAppExecutorService());
+        comparison.whenComplete((changes, error) -> onEdt(() -> {
+            if (error != null) {
+                fail(error);
+                return;
+            }
             Parsed renamed = parsed.withTitle(doc.title());
-            String changes = changes(sections, parsed);
             HandoutImportDialog dialog = new HandoutImportDialog(project, renamed, null, null, doc.binding(), null,
                     changes, false, "更新讲义");
             if (!dialog.showAndGet()) {
@@ -337,11 +374,8 @@ final class HandoutFlow {
     }
 
     /** Cancelling the progress ends the whole import through {@code onCancel}, not as a per-file problem. */
-    private static java.util.function.BooleanSupplier cancelled(ProgressIndicator indicator) {
-        return () -> {
-            indicator.checkCanceled();
-            return false;
-        };
+    private BooleanSupplier cancelled(ProgressIndicator indicator) {
+        return () -> indicator.isCanceled() || expired();
     }
 
     private <T> void background(String title, Work<T> work, Consumer<T> success, Consumer<Throwable> failure) {
@@ -352,17 +386,24 @@ final class HandoutFlow {
             public void run(@NotNull ProgressIndicator indicator) {
                 indicator.setIndeterminate(true);
                 try {
+                    active = indicator;
+                    if (expired()) indicator.cancel();
+                    indicator.checkCanceled();
                     result = work.run(indicator);
+                    indicator.checkCanceled();
                 } catch (RuntimeException | Error unexpected) {
                     throw unexpected;
                 } catch (Exception error) {
+                    indicator.checkCanceled();
                     throw new CompletionException(error);
+                } finally {
+                    active = null;
                 }
             }
 
             @Override
             public void onSuccess() {
-                if (!disposed.getAsBoolean()) success.accept(result);
+                if (!expired()) success.accept(result);
                 else busy = false;
             }
 
@@ -373,7 +414,7 @@ final class HandoutFlow {
 
             @Override
             public void onThrowable(@NotNull Throwable error) {
-                if (!disposed.getAsBoolean()) failure.accept(error instanceof CompletionException && error.getCause() != null
+                if (!expired()) failure.accept(error instanceof CompletionException && error.getCause() != null
                         ? error.getCause() : error);
                 else busy = false;
             }
@@ -390,12 +431,12 @@ final class HandoutFlow {
 
     private void onEdt(Runnable action) {
         ApplicationManager.getApplication().invokeLater(() -> {
-            if (disposed.getAsBoolean() || project.isDisposed()) {
+            if (expired()) {
                 busy = false;
                 return;
             }
             action.run();
-        }, ModalityState.NON_MODAL);
+        }, ModalityState.NON_MODAL, ignored -> expired());
     }
 
     private void fail(Throwable error) {
@@ -404,7 +445,9 @@ final class HandoutFlow {
 
     private void finish(String message) {
         busy = false;
-        if (!disposed.getAsBoolean()) status.accept(message);
+        if (reading != null) reading.cancel(false);
+        reading = null;
+        if (!expired()) status.accept(message);
     }
 
     static String message(Throwable error) {

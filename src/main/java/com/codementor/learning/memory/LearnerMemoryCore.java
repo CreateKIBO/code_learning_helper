@@ -225,8 +225,21 @@ public final class LearnerMemoryCore {
         return run(() -> {
             shared = new SharedFile();
             projects.clear();
+            // Stop serving cleared summaries even if some files cannot be deleted.
+            publish();
             Files.deleteIfExists(sharedFile);
             Files.deleteIfExists(temp(sharedFile));
+            Path parent = sharedFile.getParent();
+            if (parent != null && Files.isDirectory(parent)) {
+                String prefix = sharedFile.getFileName() + ".unreadable-";
+                try (DirectoryStream<Path> files = Files.newDirectoryStream(parent)) {
+                    for (Path file : files) {
+                        String name = file.getFileName().toString();
+                        if (name.startsWith(prefix) && name.substring(prefix.length()).matches("[0-9]+")
+                                && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) Files.deleteIfExists(file);
+                    }
+                }
+            }
             if (Files.isDirectory(projectDir, LinkOption.NOFOLLOW_LINKS)) {
                 try (DirectoryStream<Path> files = Files.newDirectoryStream(projectDir)) {
                     for (Path file : files) {
@@ -235,7 +248,6 @@ public final class LearnerMemoryCore {
                 }
                 Files.deleteIfExists(projectDir);
             }
-            publish();
         });
     }
 
@@ -531,6 +543,7 @@ public final class LearnerMemoryCore {
     private <T> CompletableFuture<T> supply(Supply<T> work) {
         CompletableFuture<T> future = new CompletableFuture<>();
         io.execute(() -> {
+            if (future.isCancelled()) return;
             ensureLoaded();
             try {
                 future.complete(work.get());

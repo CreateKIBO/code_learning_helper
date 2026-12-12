@@ -6,6 +6,7 @@ import com.intellij.ui.scale.JBUIScale;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.accessibility.ScreenReader;
 
+import javax.accessibility.AccessibleContext;
 import javax.swing.JComponent;
 import javax.swing.Timer;
 import java.awt.BasicStroke;
@@ -51,6 +52,12 @@ final class MentorTraceIndicator extends JComponent {
         addHierarchyListener(event -> {
             if ((event.getChangeFlags() & HierarchyEvent.SHOWING_CHANGED) != 0) syncTimer();
         });
+    }
+
+    @Override
+    public AccessibleContext getAccessibleContext() {
+        if (accessibleContext == null) accessibleContext = new AccessibleJComponent() {};
+        return accessibleContext;
     }
 
     /** IDE "Animate windows" off, a screen reader, or no display: show the still frame. */

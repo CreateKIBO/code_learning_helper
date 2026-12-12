@@ -50,9 +50,15 @@ public final class HandoutRecall {
     }
 
     public static List<HandoutExcerpt> recall(List<Source> sources, String lessonId, String query, String code) {
+        return recall(sources, lessonId, query, code, () -> false);
+    }
+
+    public static List<HandoutExcerpt> recall(List<Source> sources, String lessonId, String query, String code,
+                                               java.util.function.BooleanSupplier cancelled) {
         List<Item> items = new ArrayList<>();
         Map<String, List<Item>> byDoc = new LinkedHashMap<>();
         for (int d = 0; d < sources.size(); d++) {
+            if (cancelled.getAsBoolean()) return List.of();
             Source source = sources.get(d);
             for (HandoutModels.Section section : source.sections()) {
                 Item item = new Item(source, d, section, weight(source.binding(), section, lessonId));
@@ -69,6 +75,7 @@ public final class HandoutRecall {
         Map<String, Integer> df = new HashMap<>();
         long totalLength = 0;
         for (Item item : items) {
+            if (cancelled.getAsBoolean()) return List.of();
             item.terms = counts(tokens(item.section.heading + "\n" + plain(item.section)));
             for (String term : item.terms.keySet()) df.merge(term, 1, Integer::sum);
             item.length = item.terms.values().stream().mapToInt(Integer::intValue).sum();
@@ -77,6 +84,7 @@ public final class HandoutRecall {
         double average = Math.max(1, (double) totalLength / items.size());
         int n = items.size();
         for (Item item : items) {
+            if (cancelled.getAsBoolean()) return List.of();
             double bm25 = 0;
             for (Map.Entry<String, Integer> term : queryTerms.entrySet()) {
                 Integer tf = item.terms.get(term.getKey());

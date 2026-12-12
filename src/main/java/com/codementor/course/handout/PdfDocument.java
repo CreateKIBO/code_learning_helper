@@ -34,6 +34,10 @@ final class PdfDocument {
     record Page(int number, Map<String, Object> dict, Map<String, Object> resources, double[] mediaBox) {}
 
     private final byte[] data;
+    private long rawBytes;
+    // A tiny CID width range can expand to 65,536 boxed entries in each font.
+    private int fontEntriesLeft = 1_000_000;
+
     private final PdfFilters.Budget budget;
     private final Map<Integer, Location> xref = new HashMap<>();
     private final Map<Integer, Object> cache = new HashMap<>();
@@ -54,19 +58,31 @@ final class PdfDocument {
         boolean read;
         try {
             read = document.readXref();
-        } catch (HandoutException limit) {
-            throw limit;
+        } catch (ParseAborted aborted) {
+            throw aborted;
         } catch (RuntimeException broken) {
             read = false;
         }
         if (!read || document.root() == null) {
             document.xref.clear();
             document.cache.clear();
+            document.rawBytes = 0;
+            document.objectStreamIndex.clear();
+            document.objectStreamData.clear();
             document.rebuild();
         }
         if (document.trailer.containsKey("Encrypt")) throw new HandoutException(HandoutException.PDF_ENCRYPTED);
         if (document.root() == null) throw new HandoutException(HandoutException.PDF_BROKEN);
         return document;
+    }
+
+    void reserveFontEntries(int count) throws HandoutException {
+        fontEntriesLeft -= count;
+        if (fontEntriesLeft < 0) throw new HandoutException(HandoutException.PDF_LIMIT);
+    }
+
+    void checkCancelled() throws HandoutException {
+        budget.checkCancelled();
     }
 
     Map<String, Object> root() {
@@ -85,13 +101,16 @@ final class PdfDocument {
         Set<Integer> seen = new HashSet<>();
         int sections = 0;
         while (next > 0 && next < data.length && seen.add(next)) {
+            budget.checkCancelled();
             if (++sections > MAX_XREF_SECTIONS) return false;
-            Map<String, Object> sectionTrailer = startsWith(next, "xref") ? readTable(next) : readXrefStream(next);
+            Set<Integer> free = new HashSet<>();
+            Map<String, Object> sectionTrailer = startsWith(next, "xref")
+                    ? readTable(next, free) : readXrefStream(next, Set.of());
             if (sectionTrailer == null) return false;
             for (Map.Entry<String, Object> entry : sectionTrailer.entrySet()) trailer.putIfAbsent(entry.getKey(), entry.getValue());
             Object stm = sectionTrailer.get("XRefStm");
             if (stm instanceof Double hybrid && hybrid.intValue() > 0 && hybrid.intValue() < data.length && seen.add(hybrid.intValue())) {
-                readXrefStream(hybrid.intValue());
+                readXrefStream(hybrid.intValue(), free);
             }
             Object prev = sectionTrailer.get("Prev");
             next = prev instanceof Double p ? p.intValue() : -1;
@@ -108,7 +127,7 @@ final class PdfDocument {
         return true;
     }
 
-    private Map<String, Object> readTable(int offset) throws HandoutException {
+    private Map<String, Object> readTable(int offset, Set<Integer> free) throws HandoutException {
         PdfLexer lexer = new PdfLexer(data, offset, data.length, true);
         lexer.next(); // xref
         while (true) {
@@ -128,14 +147,15 @@ final class PdfDocument {
                 int number = start.intValue() + i;
                 if (kind.value().equals("n") && !xref.containsKey(number) && value.intValue() > 0) {
                     put(number, new Location(value.intValue(), -1, 0));
-                } else if (kind.value().equals("f")) {
-                    xref.putIfAbsent(number, null);
+                } else if (kind.value().equals("f") && !xref.containsKey(number)) {
+                    put(number, null);
+                    free.add(number);
                 }
             }
         }
     }
 
-    private Map<String, Object> readXrefStream(int offset) throws HandoutException {
+    private Map<String, Object> readXrefStream(int offset, Set<Integer> placeholders) throws HandoutException {
         Object object = parseAt(offset);
         if (!(object instanceof Stream stream)) return null;
         if (!"XRef".equals(PdfObjects.name(stream.dict().get("Type")))) return null;
@@ -163,6 +183,7 @@ final class PdfDocument {
             }
         }
         int rowLength = w[0] + w[1] + w[2];
+        if (rowLength == 0) return null;
         int pos = 0;
         for (int[] range : ranges) {
             if (range[1] < 0 || range[1] > MAX_OBJECTS) throw new HandoutException(HandoutException.PDF_LIMIT);
@@ -172,10 +193,11 @@ final class PdfDocument {
                 long third = field(bytes, pos + w[0] + w[1], w[2]);
                 pos += rowLength;
                 int number = range[0] + i;
-                if (xref.containsKey(number)) continue;
+                // Hybrid tables use free entries as placeholders for compressed objects.
+                if (xref.containsKey(number) && !(type == 2 && placeholders.contains(number) && xref.get(number) == null)) continue;
                 if (type == 1 && second > 0 && second < data.length) put(number, new Location((int) second, -1, 0));
                 else if (type == 2) put(number, new Location(0, (int) second, (int) third));
-                else if (type == 0) xref.put(number, null);
+                else if (type == 0) put(number, null);
             }
         }
         return stream.dict();
@@ -188,7 +210,7 @@ final class PdfDocument {
     }
 
     private void put(int number, Location location) throws HandoutException {
-        if (xref.size() >= MAX_OBJECTS) throw new HandoutException(HandoutException.PDF_LIMIT);
+        if (xref.size() >= MAX_OBJECTS && !xref.containsKey(number)) throw new HandoutException(HandoutException.PDF_LIMIT);
         xref.put(number, location);
     }
 
@@ -197,6 +219,7 @@ final class PdfDocument {
         String text = new String(data, StandardCharsets.ISO_8859_1);
         Matcher matcher = OBJ.matcher(text);
         while (matcher.find()) {
+            budget.checkCancelled();
             int number = Integer.parseInt(matcher.group(1));
             if (!xref.containsKey(number) && xref.size() >= MAX_OBJECTS) throw new HandoutException(HandoutException.PDF_LIMIT);
             xref.put(number, new Location(matcher.start(), -1, 0));
@@ -204,7 +227,8 @@ final class PdfDocument {
         // Objects kept inside object streams.
         List<Integer> streams = new ArrayList<>();
         for (Map.Entry<Integer, Location> entry : xref.entrySet()) {
-            Object object = parseAt(entry.getValue().offset());
+            budget.checkCancelled();
+            Object object = object(entry.getKey());
             if (object instanceof Stream stream && "ObjStm".equals(PdfObjects.name(stream.dict().get("Type")))) {
                 streams.add(entry.getKey());
             }
@@ -226,7 +250,7 @@ final class PdfDocument {
         }
         boolean needRoot = !trailer.containsKey("Root") || root() == null;
         for (Map.Entry<Integer, Location> entry : new ArrayList<>(xref.entrySet())) {
-            if (entry.getValue() == null || entry.getValue().compressed()) continue;
+            if (entry.getValue() == null || (entry.getValue().compressed() && !needRoot)) continue;
             Object object = resolve(new Ref(entry.getKey(), 0));
             Map<String, Object> dict = object instanceof Stream stream ? stream.dict() : PdfObjects.dict(object);
             if (dict == null) continue;
@@ -252,16 +276,18 @@ final class PdfDocument {
     private Object object(int number) {
         if (cache.containsKey(number)) return cache.get(number);
         Location location = xref.get(number);
+        if (resolving.size() >= PdfLexer.MAX_DEPTH) {
+            throw new ParseAborted(new HandoutException(HandoutException.PDF_LIMIT));
+        }
         if (location == null || !resolving.add(number)) return null;
         Object value;
         try {
             value = location.compressed() ? fromObjectStream(location) : parseAt(location.offset());
-        } catch (HandoutException | RuntimeException broken) {
+        } catch (HandoutException stopped) {
+            // The resolver cannot declare checked exceptions. Never swallow budgets or cancellation.
+            throw new ParseAborted(stopped);
+        } catch (IllegalArgumentException | IndexOutOfBoundsException broken) {
             value = null;
-            if (broken instanceof HandoutException limit && HandoutException.PDF_LIMIT.equals(limit.getMessage())) {
-                resolving.remove(number);
-                throw new LimitReached();
-            }
         } finally {
             resolving.remove(number);
         }
@@ -269,10 +295,9 @@ final class PdfDocument {
         return value;
     }
 
-    /** Unchecked carrier for a limit hit while resolving; turned back into {@link HandoutException}. */
-    static final class LimitReached extends RuntimeException {
-        LimitReached() {
-            super(HandoutException.PDF_LIMIT, null, false, false);
+    static final class ParseAborted extends RuntimeException {
+        ParseAborted(HandoutException cause) {
+            super(cause);
         }
     }
 
@@ -290,7 +315,6 @@ final class PdfDocument {
         Object value = lexer.next();
         Map<String, Object> dict = PdfObjects.dict(value);
         if (dict == null) return value;
-        int after = lexer.position();
         Object next = lexer.next();
         if (!(next instanceof Keyword stream && stream.value().equals("stream"))) return value;
         int start = lexer.position();
@@ -312,9 +336,11 @@ final class PdfDocument {
             while (end > start && (data[end - 1] == '\n' || data[end - 1] == '\r')) end--;
         }
         if (end - start > PdfFilters.MAX_STREAM_BYTES * 4L) throw new HandoutException(HandoutException.PDF_LIMIT);
+        // Damaged objects may overlap, so file size alone cannot bound these copies.
+        rawBytes += end - start;
+        if (rawBytes > PdfFilters.MAX_TOTAL_BYTES) throw new HandoutException(HandoutException.PDF_LIMIT);
         byte[] raw = new byte[Math.max(0, end - start)];
         System.arraycopy(data, start, raw, 0, raw.length);
-        assert after >= 0;
         return new Stream(dict, raw);
     }
 
@@ -324,7 +350,9 @@ final class PdfDocument {
         if (index == null || bytes == null || location.index() < 0 || location.index() >= index.size()) return null;
         int start = index.get(location.index())[1];
         if (start < 0 || start >= bytes.length) return null;
-        return new PdfLexer(bytes, start, bytes.length, false).next();
+        int end = location.index() + 1 < index.size() ? index.get(location.index() + 1)[1] : bytes.length;
+        if (end <= start || end > bytes.length) return null;
+        return new PdfLexer(bytes, start, end, false).next();
     }
 
     private List<int[]> objectStreamIndex(int number) throws HandoutException {
@@ -347,6 +375,7 @@ final class PdfDocument {
             Object objectNumber = lexer.next();
             Object offset = lexer.next();
             if (!(objectNumber instanceof Double n) || !(offset instanceof Double o)) break;
+            if (o < 0 || o >= bytes.length - first) return null;
             index.add(new int[]{n.intValue(), first + o.intValue()});
         }
         objectStreamIndex.put(number, index);
@@ -376,6 +405,7 @@ final class PdfDocument {
 
     private void walk(Map<String, Object> node, Map<String, Object> resources, double[] mediaBox, List<Page> pages,
                       Set<Map<String, Object>> seen, int depth) throws HandoutException {
+        budget.checkCancelled();
         if (depth > PdfLexer.MAX_DEPTH) throw new HandoutException(HandoutException.PDF_LIMIT);
         if (!seen.add(node)) return;
         Map<String, Object> ownResources = PdfObjects.dict(resolve(node.get("Resources")));

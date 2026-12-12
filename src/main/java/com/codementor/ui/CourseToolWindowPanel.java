@@ -337,7 +337,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         attachHandouts.setToolTipText("按问题从这门课的讲义中找出相关章节一起发送，发送预览里可以看到全部内容");
         attachHandouts.addActionListener(event ->
                 PropertiesComponent.getInstance().setValue(ATTACH_HANDOUTS_KEY, attachHandouts.isSelected(), true));
-        JPanel attachOptions = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        JPanel attachOptions = new JPanel(new WrapLayout(FlowLayout.LEFT, 0, 0));
         attachOptions.setOpaque(false);
         attachOptions.add(attachCode);
         attachOptions.add(attachHandouts);
@@ -352,7 +352,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         cancel.setVisible(false);
         sendRow.add(cancel);
         sendRow.add(ask);
-        questionActions.add(sendRow, BorderLayout.EAST);
+        questionActions.add(sendRow, BorderLayout.SOUTH);
         composer.add(questionActions, BorderLayout.CENTER);
         status.setForeground(JBColor.GRAY);
         status.setFont(JBUI.Fonts.smallFont());
@@ -1430,32 +1430,42 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private void requestTutor(Task task, @Nullable Capture capture, String input, String id, String lessonKey) {
         CourseView view = library.course(id);
         LessonView target = view == null ? null : view.lesson(lessonKey);
-        CompletableFuture<LearnerMemorySelector.Injection> learner = selectLearnerMemory(task, capture, input, id, view, target)
-                .handle((memory, error) -> error == null && memory != null ? memory : LearnerMemorySelector.Injection.EMPTY);
-        if (target == null || !target.hasHandouts() || !attachHandouts.isSelected()) {
-            if (learner.isDone()) {
-                sendTutor(task, capture, input, id, lessonKey, null, learner.join());
-                return;
-            }
-            String operationId = begin("正在整理学习记忆…");
-            learner.thenAccept(memory -> later(() ->
-                    complete(operationId, () -> sendTutor(task, capture, input, id, lessonKey, null, memory))));
+        var courseMemory = task == Task.QUESTION ? library.cachedQuestionMemory(id) : null;
+        boolean includeLearner = task != Task.SELF_TEST && target != null && attachLearnerMemory.isSelected();
+        boolean includeHandouts = target != null && target.hasHandouts() && attachHandouts.isSelected();
+        if (!includeHandouts && courseMemory == null && !includeLearner) {
+            sendTutor(task, capture, input, id, lessonKey, null, null, LearnerMemorySelector.Injection.EMPTY);
             return;
         }
-        ExerciseView exercise = exercises.exercise(id, lessonKey);
+        String code = capture == null ? "" : capture.context().getCode();
         String query = switch (task) {
             case QUESTION -> input;
-            case ASSESSMENT -> target.title();
-            case SELF_TEST -> exercise.selfTest() + "\n" + input;
+            case ASSESSMENT -> target == null ? "" : target.title();
+            case SELF_TEST -> exercises.exercise(id, lessonKey).selfTest() + "\n" + input;
         };
-        String code = capture == null ? "" : capture.context().getCode();
-        String operationId = begin("正在查找相关讲义…");
-        library.handouts().recall(id, lessonKey, query, code).whenComplete((excerpts, error) ->
-                learner.thenAccept(memory -> later(() ->
-                        complete(operationId, () -> sendTutor(task, capture, input, id, lessonKey,
-                                // A failed lookup is logged; the request then goes without handouts.
-                                error == null ? excerpts : List.of(), memory)))));
+        var learner = LearnerMemoryService.getInstance().core();
+        runIo("正在整理学习记忆…", () -> {
+            var hints = courseMemory == null ? null : CourseQuestionMemory.hints(courseMemory, view, PrivacyFilter.mask(input));
+            var injection = includeLearner
+                    ? LearnerMemoryBridge.selectForCourse(learner.snapshot(), query + "\n" + code, id, hints)
+                    : LearnerMemorySelector.Injection.EMPTY;
+            return new TutorMemory(hints, injection);
+        }, memory -> {
+            if (!includeHandouts) {
+                sendTutor(task, capture, input, id, lessonKey, null, memory.hints(), memory.injection());
+                return;
+            }
+            String operationId = begin("正在查找相关讲义…");
+            var recall = library.handouts().recall(id, lessonKey, query, code);
+            pending = CancellableRequest.forFuture(recall);
+            recall.whenComplete((excerpts, error) -> later(() -> complete(operationId, () ->
+                    sendTutor(task, capture, input, id, lessonKey,
+                            error == null && attachHandouts.isSelected() ? excerpts : List.of(),
+                            memory.hints(), memory.injection()))));
+        });
     }
+
+    private record TutorMemory(@Nullable List<CourseTutor.MemoryHint> hints, LearnerMemorySelector.Injection injection) {}
 
     /** The shared learner memory is read before a question or assessment request (and its preview) is built. */
     private CompletableFuture<?> learnerMemoryReady() {
@@ -1464,28 +1474,9 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 : CompletableFuture.completedFuture(null);
     }
 
-    /**
-     * Related learner memory for a question or an assessment, selected off the UI thread from the in-memory
-     * snapshot. Self-tests, and everything while the switch is off, carry none.
-     */
-    private CompletableFuture<LearnerMemorySelector.Injection> selectLearnerMemory(
-            Task task, @Nullable Capture capture, String input, String id, @Nullable CourseView view,
-            @Nullable LessonView target) {
-        if (task == Task.SELF_TEST || target == null || !attachLearnerMemory.isSelected()) {
-            return CompletableFuture.completedFuture(LearnerMemorySelector.Injection.EMPTY);
-        }
-        List<CourseTutor.MemoryHint> hints = task == Task.QUESTION
-                ? CourseQuestionMemory.hints(library.cachedQuestionMemory(id), view, input) : null;
-        String code = capture == null ? "" : capture.context().getCode();
-        String query = (task == Task.QUESTION ? input : target.title()) + "\n" + code;
-        var snapshot = LearnerMemoryService.getInstance().core().snapshot();
-        if (snapshot.isEmpty()) return CompletableFuture.completedFuture(LearnerMemorySelector.Injection.EMPTY);
-        return CompletableFuture.supplyAsync(() -> LearnerMemoryBridge.selectForCourse(snapshot, query, id, hints),
-                AppExecutorUtil.getAppExecutorService());
-    }
-
     private void sendTutor(Task task, @Nullable Capture capture, String input, String id, String lessonKey,
-                           @Nullable List<HandoutExcerpt> handouts, LearnerMemorySelector.Injection learnerMemory) {
+                           @Nullable List<HandoutExcerpt> handouts, @Nullable List<CourseTutor.MemoryHint> memory,
+                           LearnerMemorySelector.Injection learnerMemory) {
         CourseView view = library.course(id);
         LessonView target = view == null ? null : view.lesson(lessonKey);
         LessonContent.Snapshot material = library.cachedContent(id, lessonKey);
@@ -1500,9 +1491,6 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         if (config == null) return;
         ReviewContext context = capture == null ? null : capture.context();
         ExerciseView exercise = exercises.exercise(id, lessonKey);
-        // Questions carry the few related entries of this course's memory; they show in the send preview below.
-        List<CourseTutor.MemoryHint> memory = task == Task.QUESTION
-                ? CourseQuestionMemory.hints(library.cachedQuestionMemory(id), view, input) : null;
         CourseTutor.Request request = CourseTutor.request(task, new CourseTutor.Material(target.title(), material.notes(),
                 material.subtitles(), material.conversation(), exercise.selfTest(), memory, handouts,
                 attachLearnerMemory.isSelected() ? learnerMemory : null), context, input);
@@ -1547,20 +1535,20 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                         setStatus("代码、模型设置或授权已变化，请重试。");
                         return;
                     }
-                    storeReply(task, capture, input, reply, id, lessonKey, materialHash);
+                    int timesAsked = memory == null || memory.isEmpty() || !memory.get(0).sameAsCurrent()
+                            ? 1 : memory.get(0).timesAsked() + 1;
+                    storeReply(task, capture, input, reply, id, lessonKey, materialHash, timesAsked);
                 })),
                 error -> later(() -> complete(operationId, () -> setStatus(error))));
     }
 
     /** Stores the reply under the lesson it was asked about, even if the learner has moved on. */
     private void storeReply(Task task, @Nullable Capture capture, String input, CourseTutor.Reply reply,
-                            String id, String lessonKey, String materialHash) {
+                            String id, String lessonKey, String materialHash, int timesAsked) {
         long now = System.currentTimeMillis();
         boolean current = id.equals(courseId) && lessonKey.equals(lessonId);
         switch (task) {
             case QUESTION -> {
-                // Counted before this question is added to the course memory: the second time is a repeat.
-                int timesAsked = timesAsked(id, input);
                 library.appendExchange(id, lessonKey, PrivacyFilter.mask(input), reply.text(), "项目 " + project.getName());
                 recordLearner(LearnerMemoryBridge.questionSignal("question:" + UUID.randomUUID(),
                         courseSession(id, lessonKey), id, lessonKey, input, reply, timesAsked,
@@ -1605,12 +1593,6 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
         if (!targetCourse.equals(courseId)) selectCourse(targetCourse);
         selectLesson(targetLesson);
-    }
-
-    /** How often this question has now been asked in the course, by the question memory's own rule. */
-    private int timesAsked(String id, String input) {
-        var matches = CourseQuestionMemory.related(library.cachedQuestionMemory(id), PrivacyFilter.mask(input), 1);
-        return matches.isEmpty() || !matches.get(0).same() ? 1 : matches.get(0).entry().count() + 1;
     }
 
     private static String courseSession(String id, String lessonKey) {
@@ -1704,6 +1686,12 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
     }
 
+    void showLearnerMemory() {
+        if (disposed) return;
+        details.setSelectedComponent(memoryTab);
+        memoryTab.showLearner();
+    }
+
     @Override
     public void dispose() {
         // Playback belongs to the IDE-wide player and continues; only this tab's work stops.
@@ -1712,6 +1700,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         disposed = true;
         library.removeListener(libraryListener);
         LearnerMemoryService.getInstance().removeAttachListener(attachListener);
+        handoutFlow.dispose();
         memoryTab.dispose();
         cancelCurrent();
         questionDrafts.clear();

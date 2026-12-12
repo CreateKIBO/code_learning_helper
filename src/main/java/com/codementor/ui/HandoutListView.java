@@ -1,7 +1,6 @@
 package com.codementor.ui;
 
 import com.codementor.course.CourseData.CourseView;
-import com.codementor.course.CourseHandouts;
 import com.codementor.course.CourseHandouts.DocView;
 import com.codementor.course.CourseHandouts.IndexView;
 import com.codementor.course.CourseLibraryCore;
@@ -25,9 +24,11 @@ import javax.swing.JPopupMenu;
 import javax.swing.ListSelectionModel;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Supplier;
 
 /**
@@ -49,6 +50,7 @@ final class HandoutListView extends JPanel {
     };
     private final JBLabel summary = new JBLabel(" ");
     private final JButton importButton = new JButton("导入…");
+    private final JButton view = new JButton("查看");
     private final JButton refresh = new JButton("刷新");
     private final JButton rebind = new JButton("改归属");
     private final JButton remove = new JButton("移除");
@@ -60,7 +62,7 @@ final class HandoutListView extends JPanel {
     };
 
     private @Nullable CourseView course;
-    private String loadingCourseId = "";
+    private CompletableFuture<IndexView> loading;
     private boolean disposed;
 
     HandoutListView(CourseLibraryCore library, HandoutFlow flow, Supplier<String> currentLessonId) {
@@ -74,15 +76,16 @@ final class HandoutListView extends JPanel {
         summary.setFont(JBUI.Fonts.smallFont());
         summary.setForeground(JBColor.GRAY);
         top.add(summary, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
-        importButton.setToolTipText("导入课程讲义：文件或文件夹（.md / .txt / .docx / .pptx / .pdf），或飞书公开链接");
+        JPanel buttons = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(2)));
+        importButton.setToolTipText("导入课程讲义：文件或文件夹（.md / .txt / .docx / .pptx / .pdf），粘贴文字 / Markdown 或飞书公开链接");
         refresh.setToolTipText("重新读取原文件或链接，预览后替换");
         rebind.setToolTipText("改为本集、全课通用或指定课节");
         buttons.add(importButton);
+        buttons.add(view);
         buttons.add(refresh);
         buttons.add(rebind);
         buttons.add(remove);
-        top.add(buttons, BorderLayout.EAST);
+        top.add(buttons, BorderLayout.SOUTH);
         add(top, BorderLayout.NORTH);
 
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
@@ -95,6 +98,17 @@ final class HandoutListView extends JPanel {
         add(scroll, BorderLayout.CENTER);
 
         importButton.addActionListener(event -> showImportMenu());
+        view.addActionListener(event -> viewSelected());
+        list.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent event) {
+                if (event.getClickCount() != 2 || !javax.swing.SwingUtilities.isLeftMouseButton(event)) return;
+                int index = list.locationToIndex(event.getPoint());
+                if (index < 0 || !list.getCellBounds(index, index).contains(event.getPoint())) return;
+                list.setSelectedIndex(index);
+                viewSelected();
+            }
+        });
         refresh.addActionListener(event -> withSelected(doc -> flow.refresh(course, doc)));
         rebind.addActionListener(event -> withSelected(doc -> flow.rebind(course, lessonInCourse(), doc)));
         remove.addActionListener(event -> withSelected(doc -> flow.remove(course, doc)));
@@ -102,13 +116,21 @@ final class HandoutListView extends JPanel {
         render(null);
     }
 
-    /** 「导入…」 offers files or folders, or a public Feishu link; the button text stays as it was. */
+    private void viewSelected() {
+        String id = courseId();
+        withSelected(doc -> flow.view(course, doc, () -> id.equals(courseId()) && doc.equals(list.getSelectedValue())));
+    }
+
     JPopupMenu importMenu() {
         JPopupMenu menu = new JPopupMenu();
         menu.getAccessibleContext().setAccessibleName("导入讲义方式");
         JMenuItem files = menu.add("文件或文件夹…");
         files.addActionListener(event -> {
             if (course != null && !flow.isBusy()) flow.importFiles(course, null);
+        });
+        JMenuItem paste = menu.add("粘贴文字 / Markdown…");
+        paste.addActionListener(event -> {
+            if (course != null && !flow.isBusy()) flow.paste(course, null);
         });
         JMenuItem link = menu.add("飞书公开链接…");
         link.addActionListener(event -> {
@@ -133,6 +155,8 @@ final class HandoutListView extends JPanel {
             updateButtons();
             return;
         }
+        if (loading != null) loading.cancel(false);
+        loading = null;
         load(true);
     }
 
@@ -149,15 +173,17 @@ final class HandoutListView extends JPanel {
         }
         if (courseChanged) {
             model.removeAll();
+            summary.setText(" ");
+            updateButtons();
             list.getEmptyText().setText("正在读取这门课的讲义…");
         }
-        if (loadingCourseId.equals(id)) return;
-        loadingCourseId = id;
-        library.handouts().index(id).whenComplete((index, error) -> later(() -> {
-            if (loadingCourseId.equals(id)) loadingCourseId = "";
-            if (!id.equals(courseId())) {
-                load(true);
-            } else if (error != null) {
+        if (loading != null) return;
+        var request = library.handouts().index(id);
+        loading = request;
+        request.whenComplete((index, error) -> later(() -> {
+            if (loading != request || !id.equals(courseId())) return;
+            loading = null;
+            if (error != null) {
                 model.removeAll();
                 summary.setText(" ");
                 list.getEmptyText().setText("这门课的讲义暂时读不出来，请查看 IDE 日志。");
@@ -192,6 +218,7 @@ final class HandoutListView extends JPanel {
     private void updateButtons() {
         DocView doc = list.getSelectedValue();
         importButton.setEnabled(course != null);
+        view.setEnabled(doc != null);
         refresh.setEnabled(doc != null && !doc.isPasted());
         rebind.setEnabled(doc != null);
         remove.setEnabled(doc != null);
@@ -229,6 +256,7 @@ final class HandoutListView extends JPanel {
     void dispose() {
         disposed = true;
         library.removeListener(listener);
+        if (loading != null) loading.cancel(false);
         model.removeAll();
         course = null;
     }
