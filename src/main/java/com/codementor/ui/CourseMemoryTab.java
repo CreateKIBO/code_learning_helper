@@ -29,6 +29,8 @@ final class CourseMemoryTab extends JPanel {
     private final JToggleButton handoutsButton = new JToggleButton(HANDOUTS, true);
     private final JToggleButton questionsButton = new JToggleButton(QUESTIONS);
     private final JToggleButton learnerButton = new JToggleButton(LEARNER);
+    private @Nullable CourseView course;
+    private boolean active;
 
     CourseMemoryTab(HandoutListView handouts, CourseMemoryPanel questions, LearnerMemoryView learner) {
         super(new BorderLayout(0, JBUI.scale(2)));
@@ -53,20 +55,35 @@ final class CourseMemoryTab extends JPanel {
         content.add(learner, LEARNER);
         add(content, BorderLayout.CENTER);
         handoutsButton.addActionListener(event -> cards.show(content, HANDOUTS));
-        questionsButton.addActionListener(event -> cards.show(content, QUESTIONS));
+        questionsButton.addActionListener(event -> {
+            cards.show(content, QUESTIONS);
+            if (active) questions.showCourse(course);
+        });
         learnerButton.addActionListener(event -> showLearner());
         cards.show(content, HANDOUTS);
     }
 
     void showCourse(@Nullable CourseView course) {
+        // Keep the selected question when switching tabs, but never retain another course's data.
+        if (this.course != null && (course == null || !this.course.id().equals(course.id()))) {
+            questions.showCourse(null);
+        }
+        this.course = course;
         handouts.showCourse(course);
-        questions.showCourse(course);
+        if (active && questionsButton.isSelected()) questions.showCourse(course);
+    }
+
+    void setActive(boolean active) {
+        this.active = active;
+        if (!active) return;
+        if (questionsButton.isSelected()) questions.showCourse(course);
+        if (learnerButton.isSelected()) learner.load();
     }
 
     void showLearner() {
         learnerButton.setSelected(true);
         cards.show(content, LEARNER);
-        learner.load();
+        if (active) learner.load();
     }
 
     void showHandouts() {
@@ -75,6 +92,7 @@ final class CourseMemoryTab extends JPanel {
     }
 
     void dispose() {
+        course = null;
         handouts.dispose();
         questions.dispose();
         learner.dispose();

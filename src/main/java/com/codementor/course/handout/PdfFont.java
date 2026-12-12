@@ -46,8 +46,11 @@ final class PdfFont {
         for (char c = 'A'; c <= 'Z'; c++) GLYPHS.put(String.valueOf(c), String.valueOf(c));
     }
 
-    /** One decoded code: its text (empty when unknown), its width in glyph units and whether it is a space. */
-    record Glyph(String text, double width, boolean unknown, boolean wordSpace) {}
+    /** A missing mapping still advances the text cursor. Its text is null. */
+    @FunctionalInterface
+    interface GlyphConsumer {
+        void accept(String text, double width, boolean wordSpace) throws HandoutException;
+    }
 
     final String baseName;
     final boolean monospace;
@@ -346,11 +349,9 @@ final class PdfFont {
         return !toUnicode.isEmpty() || !unicodeRanges.isEmpty();
     }
 
-    /** Splits a shown string into glyphs. */
-    List<Glyph> decode(byte[] bytes) throws HandoutException {
+    /** Decode directly into the current text run without materializing a list of glyphs. */
+    void decode(byte[] bytes, GlyphConsumer consumer) throws HandoutException {
         if (bytes.length > 262_144) throw new HandoutException(HandoutException.PDF_LIMIT);
-        int chars = 0;
-        List<Glyph> glyphs = new ArrayList<>();
         int pos = 0;
         while (pos < bytes.length) {
             int length = codeLength(bytes, pos);
@@ -367,16 +368,11 @@ final class PdfFont {
                     if (text.indexOf('�') >= 0) text = null;
                 }
             }
-            if (text != null) text = text.replace("\u0000", "");
-            double width = widths.getOrDefault(code, defaultWidth);
-            boolean space = length == 1 && code == 32;
-            boolean unknown = text == null;
-            chars += unknown ? 0 : text.length();
-            if (chars > HandoutSlicer.MAX_DOCUMENT_CHARS) throw new HandoutException(HandoutException.PDF_LIMIT);
-            glyphs.add(new Glyph(unknown ? "" : text, width, unknown, space));
+            if (text != null && text.indexOf('\u0000') >= 0) text = text.replace("\u0000", "");
+            Double width = widths.get(code);
+            consumer.accept(text, width == null ? defaultWidth : width, length == 1 && code == 32);
             pos += length;
         }
-        return glyphs;
     }
 
     private int codeLength(byte[] bytes, int pos) {

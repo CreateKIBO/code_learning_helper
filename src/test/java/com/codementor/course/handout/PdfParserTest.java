@@ -47,6 +47,21 @@ class PdfParserTest {
                 PageSpec.text(englishPage(3))), xref, flate, true, "");
     }
 
+    @Test
+    void rotatedTextAdvancesAlongTheTextAxisIncludingSpacingAndTjAdjustments() throws Exception {
+        String content = "BT /F2 10 Tf 1 Tc 2 Tw 0 1 -1 0 50 100 Tm [(A ) -600 (B)] TJ (C) Tj ET";
+        byte[] pdf = PdfFixtures.document(List.of(PageSpec.text(content)), Xref.STREAM, true, true, "");
+        var page = new MiniPdfTextSource().read(pdf, () -> false).get(0);
+        assertEquals(4, page.glyphs());
+        assertEquals(0, page.unknownGlyphs());
+        assertEquals("A  B", page.runs().get(0).text());
+        var second = page.runs().get(1);
+        assertEquals("C", second.text());
+        assertEquals(50, second.x(), 1e-6);
+        // Three 6-point glyphs, 3 character spaces, 2 points of word spacing and a 6-point TJ gap.
+        assertEquals(129, second.y(), 1e-6);
+    }
+
     private static Path write(Path dir, String name, byte[] bytes) throws Exception {
         return Files.write(dir.resolve(name), bytes);
     }

@@ -3,6 +3,7 @@ package com.codementor.ui;
 import com.codementor.CodeMentorService;
 import com.codementor.context.ContextTarget;
 import com.codementor.course.BilibiliCourseSource;
+import com.codementor.course.CourseData.CourseChoice;
 import com.codementor.course.CourseData.CourseView;
 import com.codementor.course.CourseData.LessonView;
 import com.codementor.course.CourseData.ResumeChoiceView;
@@ -60,6 +61,7 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
+import javax.swing.DefaultComboBoxModel;
 import javax.swing.DefaultListCellRenderer;
 import javax.swing.JButton;
 import javax.swing.JComponent;
@@ -120,7 +122,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         }
     };
     private final BilibiliCourseSource source = new BilibiliCourseSource();
-    private final ComboBox<CourseView> courses = new ComboBox<>();
+    private final ComboBox<CourseChoice> courses = new ComboBox<>();
     private final ComboBox<LessonChoice> lessons = new ComboBox<>();
     private final JBLabel progress = new JBLabel();
     private final JProgressBar progressBar = new JProgressBar(0, 100);
@@ -131,9 +133,6 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JBLabel resumeText = new JBLabel();
     /** Chat-style Q&A: learner bubbles on the right, tutor answers on the left, 「导师划线」 while waiting. */
     private final ChatTranscriptPanel conversation = new ChatTranscriptPanel();
-    /** 「记忆」: the course's question memory across all lessons; the logic lives in the component. */
-    private final CourseMemoryPanel memoryPanel;
-    /** 「记忆」 tab: 「讲义资料 | 提问记忆」, handouts first. */
     private final CourseMemoryTab memoryTab;
     private final HandoutFlow handoutFlow;
     private final JBTextArea assessment = readOnlyText();
@@ -188,9 +187,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private CourseView course;
     private LessonView lesson;
     private LessonContent.Snapshot content;
-    private List<String> renderedCourseKeys = List.of();
-    private String renderedLessonsCourseId = "";
-    private List<String> renderedLessonLabels = List.of();
+    private List<CourseChoice> renderedCourses = List.of();
     private String renderedSubtitles;
     private String renderedAssessment;
     private Map<String, Long> lastPrunedTombstones = Map.of();
@@ -209,17 +206,16 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         super(new BorderLayout(0, JBUI.scale(6)));
         this.project = project;
         library = SharedCourseLibrary.getInstance();
-        memoryPanel = new CourseMemoryPanel(library);
         handoutFlow = new HandoutFlow(project, library, this::setStatus, () -> disposed);
-        memoryTab = new CourseMemoryTab(new HandoutListView(library, handoutFlow, () -> lessonId), memoryPanel,
-                new LearnerMemoryView(project, this::openLearnerLesson));
+        memoryTab = new CourseMemoryTab(new HandoutListView(library, handoutFlow, () -> lessonId),
+                new CourseMemoryPanel(library), new LearnerMemoryView(project, this::openLearnerLesson));
         exercises = ProjectCourseState.getInstance(project);
         player = CoursePlayerService.getInstance();
         setBorder(JBUI.Borders.empty(8, 10));
         courses.setRenderer(plainRenderer());
         lessons.setRenderer(plainRenderer());
-        courses.setPrototypeDisplayValue(new CourseView("", "我的课程", "", List.of()));
-        lessons.setPrototypeDisplayValue(new LessonChoice(null, "第 000 集"));
+        courses.setPrototypeDisplayValue(new CourseChoice("", "我的课程"));
+        lessons.setPrototypeDisplayValue(new LessonChoice("", "", false, "第 000 集"));
         courses.getAccessibleContext().setAccessibleName("我的课程");
         lessons.getAccessibleContext().setAccessibleName("课节目录");
         add.setToolTipText("添加 / 刷新 B 站或本地视频课程");
@@ -230,11 +226,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         showPlayer.setToolTipText("显示或隐藏浮动课程播放器");
         closePlayer.setToolTipText("保存进度并关闭浮动课程播放器");
         courses.addActionListener(event -> {
-            if (!updating && courses.getSelectedItem() instanceof CourseView item) selectCourse(item.id());
+            if (!updating && courses.getSelectedItem() instanceof CourseChoice item) selectCourse(item.id());
         });
         lessons.addActionListener(event -> {
-            if (!updating && lessons.getSelectedItem() instanceof LessonChoice item && item.lesson != null) {
-                selectLesson(item.lesson.id());
+            if (!updating && lessons.getSelectedItem() instanceof LessonChoice item) {
+                selectLesson(item.id());
             }
         });
 
@@ -319,6 +315,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         result.add(practiceBottom, BorderLayout.SOUTH);
         details.addTab("练习报告", result);
         details.addTab("记忆", memoryTab);
+        details.addChangeListener(event -> memoryTab.setActive(details.getSelectedComponent() == memoryTab));
         add(details, BorderLayout.CENTER);
 
         question.setLineWrap(true);
@@ -453,48 +450,40 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     }
 
     private void rebuildCourses(String activeId) {
-        CourseView selected = syncCourseCombo(activeId);
-        selectCourse(selected == null ? "" : selected.id());
+        selectCourse(syncCourseCombo(activeId));
     }
 
-    private @Nullable CourseView syncCourseCombo(String preferredId) {
-        List<CourseView> all = library.courses();
-        List<String> keys = new ArrayList<>(all.size());
-        CourseView selected = null;
-        for (CourseView item : all) {
-            keys.add(item.id() + "\u0000" + item.title());
-            if (item.id().equals(preferredId)) selected = item;
+    private String syncCourseCombo(String preferredId) {
+        List<CourseChoice> choices = library.courseChoices();
+        int index = choices.isEmpty() ? -1 : 0;
+        for (int i = 0; i < choices.size(); i++) {
+            if (choices.get(i).id().equals(preferredId)) {
+                index = i;
+                break;
+            }
         }
-        if (selected == null && !all.isEmpty()) selected = all.get(0);
         updating = true;
         try {
-            if (!keys.equals(renderedCourseKeys)) {
-                courses.removeAllItems();
-                for (CourseView item : all) courses.addItem(item);
-                renderedCourseKeys = keys;
+            if (!choices.equals(renderedCourses)) {
+                courses.setModel(new DefaultComboBoxModel<>(choices.toArray(CourseChoice[]::new)));
+                renderedCourses = choices;
             }
-            if (selected != null) {
-                int targetIndex = all.indexOf(selected);
-                if (targetIndex >= 0 && courses.getSelectedIndex() != targetIndex) {
-                    courses.setSelectedIndex(targetIndex);
-                }
-            } else if (courses.getSelectedItem() != null) {
-                courses.setSelectedItem(null);
-            }
+            if (courses.getSelectedIndex() != index) courses.setSelectedIndex(index);
         } finally {
             updating = false;
         }
-        return selected;
+        return index < 0 ? "" : choices.get(index).id();
     }
 
     private void selectCourse(String id) {
         CourseView selected = id.isEmpty() ? null : library.course(id);
-        exercises.setActiveCourseId(selected == null ? "" : selected.id());
-        boolean changed = !id.equals(courseId);
-        courseId = selected == null ? "" : selected.id();
+        String selectedId = selected == null ? "" : selected.id();
+        boolean changed = !selectedId.equals(courseId);
+        if (changed) exercises.setActiveCourseId(selectedId);
+        courseId = selectedId;
         course = selected;
-        LessonView active = selected == null ? null
-                : changed || selected.lesson(lessonId) == null ? selected.resumeLesson() : selected.lesson(lessonId);
+        LessonView active = selected == null || changed ? null : selected.lesson(lessonId);
+        if (active == null && selected != null) active = selected.resumeLesson();
         selectLesson(active == null ? "" : active.id());
     }
 
@@ -598,26 +587,22 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     private void syncLessonCombo() {
         List<LessonView> list = course == null ? List.of() : course.lessons();
-        List<String> labels = new ArrayList<>(list.size());
+        // Progress ticks change seconds, not the labels. Rebuild only when a displayed field changes.
+        boolean rebuild = lessons.getItemCount() != list.size();
         int index = -1;
         for (int i = 0; i < list.size(); i++) {
             LessonView item = list.get(i);
-            labels.add("第 " + (i + 1) + " 集  " + item.title() + (item.watched() ? "（已看）" : ""));
+            if (!rebuild && !lessons.getItemAt(i).matches(item)) rebuild = true;
             if (item.id().equals(lessonId)) index = i;
         }
         updating = true;
         try {
-            if (!Objects.equals(renderedLessonsCourseId, courseId) || !labels.equals(renderedLessonLabels)) {
-                lessons.removeAllItems();
-                for (int i = 0; i < list.size(); i++) {
-                    lessons.addItem(new LessonChoice(list.get(i), labels.get(i)));
-                }
-                renderedLessonsCourseId = courseId;
-                renderedLessonLabels = labels;
+            if (rebuild) {
+                LessonChoice[] choices = new LessonChoice[list.size()];
+                for (int i = 0; i < choices.length; i++) choices[i] = LessonChoice.of(list.get(i), i);
+                lessons.setModel(new DefaultComboBoxModel<>(choices));
             }
-            if (index >= 0 && lessons.getSelectedIndex() != index) {
-                lessons.setSelectedIndex(index);
-            }
+            if (index >= 0 && lessons.getSelectedIndex() != index) lessons.setSelectedIndex(index);
         } finally {
             updating = false;
         }
@@ -661,25 +646,12 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             exercises.prune(tombstones);
             lastPrunedTombstones = tombstones;
         }
-        if (!courseId.isEmpty() && library.course(courseId) == null) {
+        String selected = syncCourseCombo(courseId.isEmpty() ? exercises.activeCourseId() : courseId);
+        if (!courseId.isEmpty() && !selected.equals(courseId)) {
             setStatus("这门课程已从本机课程库移除。");
             lessonId = "";
-            courseId = "";
         }
-        String keep = courseId.isEmpty() ? exercises.activeCourseId() : courseId;
-        String keepLesson = lessonId;
-        CourseView selected = syncCourseCombo(keep);
-        course = selected;
-        if (selected == null) {
-            courseId = "";
-            selectLesson("");
-            return;
-        }
-        if (!selected.id().equals(courseId)) {
-            selectCourse(selected.id());
-            return;
-        }
-        selectLesson(selected.lesson(keepLesson) != null ? keepLesson : selected.resumeLesson() == null ? "" : selected.resumeLesson().id());
+        selectCourse(selected);
     }
 
     private void onContentChanged(LessonContent.Snapshot snapshot) {
@@ -1688,8 +1660,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     void showLearnerMemory() {
         if (disposed) return;
-        details.setSelectedComponent(memoryTab);
         memoryTab.showLearner();
+        details.setSelectedComponent(memoryTab);
     }
 
     @Override
@@ -1706,8 +1678,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         questionDrafts.clear();
         notesUndo.discardAllEdits();
         content = null;
-        renderedCourseKeys = List.of();
-        renderedLessonLabels = List.of();
+        renderedCourses = List.of();
         renderedSubtitles = null;
         renderedAssessment = null;
         applyingNotes = true;
@@ -1858,7 +1829,17 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         return area;
     }
 
-    private record LessonChoice(LessonView lesson, String label) {
+    private record LessonChoice(String id, String title, boolean watched, String label) {
+        static LessonChoice of(LessonView item, int index) {
+            String label = "第 " + (index + 1) + " 集  " + item.title() + (item.watched() ? "（已看）" : "");
+            return new LessonChoice(item.id(), item.title(), item.watched(), label);
+        }
+
+        boolean matches(LessonView item) {
+            return id.equals(item.id()) && Objects.equals(title, item.title()) && watched == item.watched();
+        }
+
+
         @Override public String toString() { return label; }
     }
 }

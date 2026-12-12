@@ -76,6 +76,7 @@ final class LearnerMemoryView extends JPanel {
     private Map<String, List<AnchorView>> anchorsById = Map.of();
     private CompletableFuture<?> loading;
     private Future<?> locating;
+    private boolean listening;
     private boolean reloadAfter;
     private boolean disposed;
 
@@ -153,14 +154,17 @@ final class LearnerMemoryView extends JPanel {
         });
         delete.addActionListener(event -> deleteSelected());
         jump.addActionListener(event -> jumpToSelected());
-        core.addListener(listener);
         updateButtons();
-        load();
     }
 
     /** Reads entries and this project's anchors on the store's thread. */
     void load() {
         if (disposed) return;
+        // Subscribe on the first visit so opening the course panel alone never loads the anchor file.
+        if (!listening) {
+            core.addListener(listener);
+            listening = true;
+        }
         if (loading != null) {
             reloadAfter = true;
             return;
@@ -341,9 +345,10 @@ final class LearnerMemoryView extends JPanel {
 
     void dispose() {
         disposed = true;
-        core.removeListener(listener);
+        if (listening) core.removeListener(listener);
         if (loading != null) loading.cancel(false);
         if (locating != null) locating.cancel(true);
+        anchorsById = Map.of();
         model.removeAll();
         anchorModel.removeAll();
     }

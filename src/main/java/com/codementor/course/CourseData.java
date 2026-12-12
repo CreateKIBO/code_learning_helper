@@ -192,6 +192,11 @@ public final class CourseData {
         }
     }
 
+    /** The course selector needs no lesson snapshots or material fingerprints. */
+    public record CourseChoice(String id, String title) {
+        @Override public String toString() { return title; }
+    }
+
     public record CourseView(String id, String title, String resumeLessonId, List<LessonView> lessons,
                              String sourceRoot, boolean recursive) {
         public CourseView(String id, String title, String resumeLessonId, List<LessonView> lessons) {

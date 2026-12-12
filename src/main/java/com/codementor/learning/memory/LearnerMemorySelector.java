@@ -84,7 +84,8 @@ public final class LearnerMemorySelector {
         if (entries == null || entries.isEmpty() || query == null || query.isBlank()) return Injection.EMPTY;
         int limit = Math.min(MAX_CHARS, budget);
         if (limit <= 0) return Injection.EMPTY;
-        Set<String> queryTokens = new HashSet<>(TextTokens.tokens(query));
+        Set<String> queryTokens = new HashSet<>();
+        TextTokens.forEach(query, queryTokens::add);
         String queryKey = KnowledgePointNormalizer.key(query);
         List<Scored> scored = new ArrayList<>();
         for (EntryView entry : entries) {
@@ -92,8 +93,10 @@ public final class LearnerMemorySelector {
             if (duplicateQuestion != null && entry.recentQuestions().stream().anyMatch(duplicateQuestion)) continue;
             String key = KnowledgePointNormalizer.key(entry.knowledgePoint());
             boolean named = key.length() >= 2 && queryKey.contains(key);
-            Set<String> own = new HashSet<>(TextTokens.tokens(entry.knowledgePoint() + "\n" + entry.patternSummary()
-                    + "\n" + String.join("\n", entry.recentQuestions())));
+            Set<String> own = new HashSet<>();
+            TextTokens.forEach(entry.knowledgePoint(), own::add);
+            TextTokens.forEach(entry.patternSummary(), own::add);
+            for (String question : entry.recentQuestions()) TextTokens.forEach(question, own::add);
             int overlap = 0;
             for (String token : own) if (queryTokens.contains(token)) overlap++;
             if (!named && overlap < 2) continue;

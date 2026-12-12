@@ -35,6 +35,42 @@ class HandoutRecallTest {
     }
 
     @Test
+    void tokensRespectSupplementaryHanNormalizationAndIdentifierBoundaries() {
+        assertEquals(List.of("数组", "组𠀀", "𠀀值", "foo2bar_baz", "foo2", "bar", "baz", "end_"),
+                HandoutRecall.tokens("数组𠀀值 ｆｏｏ2Bar_baz end_ THE"));
+    }
+
+    @Test
+    void tiesKeepDocumentOrderAndOnlyWinningDocumentsAreReopened() throws Exception {
+        List<HandoutRecall.Source> docs = new ArrayList<>();
+        for (int i = 0; i < 7; i++) {
+            String key = "doc" + i;
+            docs.add(source(key, key, Binding.course(), sections(key, "数组下标")));
+        }
+        List<Integer> reads = new ArrayList<>();
+        var result = HandoutRecall.recall(docs.size(), i -> {
+            reads.add(i);
+            return docs.get(i);
+        }, "L", "数组", "", () -> false);
+        assertEquals(List.of("doc0", "doc1", "doc2", "doc3"), result.stream().map(HandoutExcerpt::docKey).toList());
+        assertTrue(result.stream().allMatch(HandoutExcerpt::hit));
+        assertEquals(List.of(0, 1, 2, 3, 4, 5, 6, 0, 1, 2, 3), reads);
+    }
+
+    @Test
+    void emptyAndCancelledQueriesAvoidUnnecessaryReads() {
+        List<Integer> reads = new ArrayList<>();
+        HandoutRecall.SourceReader<RuntimeException> reader = i -> {
+            reads.add(i);
+            return null;
+        };
+        assertTrue(HandoutRecall.recall(3, reader, "L", "  ", "", () -> false).isEmpty());
+        assertTrue(reads.isEmpty());
+        assertTrue(HandoutRecall.recall(3, reader, "L", "数组", "", () -> !reads.isEmpty()).isEmpty());
+        assertEquals(List.of(0), reads);
+    }
+
+    @Test
     void thisLessonOutranksOtherLessonsAndJavaSymbolsMatchExactly() throws Exception {
         String key1 = "h" + "1".repeat(32);
         String key2 = "h" + "2".repeat(32);

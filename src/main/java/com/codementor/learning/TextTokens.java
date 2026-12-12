@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /**
  * Local search terms shared by handout recall and learner-memory selection. Nothing here leaves the machine.
@@ -20,51 +21,64 @@ public final class TextTokens {
      */
     public static List<String> tokens(String text) {
         List<String> result = new ArrayList<>();
-        if (text == null || text.isEmpty()) return result;
-        String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
-        StringBuilder word = new StringBuilder();
-        StringBuilder han = new StringBuilder();
-        normalized.codePoints().forEach(point -> {
-            if (point < 128 && (Character.isLetterOrDigit(point) || point == '_')) {
-                flushHan(han, result);
-                word.appendCodePoint(point);
-            } else if (Character.isIdeographic(point)) {
-                flushWord(word, result);
-                han.appendCodePoint(point);
-            } else {
-                flushWord(word, result);
-                flushHan(han, result);
-            }
-        });
-        flushWord(word, result);
-        flushHan(han, result);
+        forEach(text, result::add);
         return result;
     }
 
-    private static void flushWord(StringBuilder word, List<String> out) {
-        if (word.length() == 0) return;
-        String raw = word.toString();
-        word.setLength(0);
-        String lower = raw.toLowerCase(Locale.ROOT);
-        if (lower.length() >= 2 && !STOP.contains(lower)) out.add(lower);
-        String[] parts = raw.split("(?<=[a-z0-9])(?=[A-Z])|_");
-        if (parts.length > 1) {
-            for (String part : parts) {
-                String piece = part.toLowerCase(Locale.ROOT);
-                if (piece.length() >= 2 && !STOP.contains(piece)) out.add(piece);
+    /** Emits terms in reading order without retaining a list for a whole section. */
+    public static void forEach(String text, Consumer<String> out) {
+        if (text == null || text.isEmpty()) return;
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
+        int pos = 0;
+        while (pos < normalized.length()) {
+            int point = normalized.codePointAt(pos);
+            int start = pos;
+            pos += Character.charCount(point);
+            if (isWord(point)) {
+                while (pos < normalized.length() && isWord(normalized.charAt(pos))) pos++;
+                emitWord(normalized.substring(start, pos), out);
+            } else if (Character.isIdeographic(point)) {
+                // Adjacent pairs overlap. Advance by code point so supplementary Han stay intact.
+                int previous = start;
+                while (pos < normalized.length() && Character.isIdeographic(normalized.codePointAt(pos))) {
+                    int next = pos + Character.charCount(normalized.codePointAt(pos));
+                    out.accept(normalized.substring(previous, next));
+                    previous = pos;
+                    pos = next;
+                }
+                if (previous == start) out.accept(normalized.substring(start, pos));
             }
         }
     }
 
-    private static void flushHan(StringBuilder han, List<String> out) {
-        if (han.length() == 0) return;
-        int[] points = han.codePoints().toArray();
-        han.setLength(0);
-        if (points.length == 1) {
-            out.add(new String(points, 0, 1));
-            return;
-        }
-        for (int i = 0; i + 1 < points.length; i++) out.add(new String(points, i, 2));
+    private static boolean isWord(int c) {
+        return c < 128 && (Character.isLetterOrDigit(c) || c == '_');
     }
 
+    private static void emitWord(String word, Consumer<String> out) {
+        if (word.length() < 2) return;
+        String lower = word.toLowerCase(Locale.ROOT);
+        if (!STOP.contains(lower)) out.accept(lower);
+
+        // As with String.split, trailing underscores alone do not produce a second part.
+        int end = word.length();
+        while (end > 0 && word.charAt(end - 1) == '_') end--;
+        int start = 0;
+        for (int i = 0; i < end; i++) {
+            char c = word.charAt(i);
+            boolean camel = i > 0 && Character.isUpperCase(c)
+                    && (Character.isLowerCase(word.charAt(i - 1)) || Character.isDigit(word.charAt(i - 1)));
+            if (c == '_' || camel) {
+                emitPart(lower, start, i, out);
+                start = c == '_' ? i + 1 : i;
+            }
+        }
+        if (start > 0) emitPart(lower, start, end, out);
+    }
+
+    private static void emitPart(String lower, int start, int end, Consumer<String> out) {
+        if (end - start < 2) return;
+        String part = lower.substring(start, end);
+        if (!STOP.contains(part)) out.accept(part);
+    }
 }

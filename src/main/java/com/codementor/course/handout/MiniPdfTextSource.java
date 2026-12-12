@@ -115,24 +115,31 @@ final class MiniPdfTextSource implements PdfTextSource {
 
         private byte[] contents(Object value) throws HandoutException {
             Object resolved = document.resolve(value);
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (resolved instanceof Stream stream) {
+                byte[] bytes = decodeContent(stream, 0);
+                return bytes == null ? new byte[0] : bytes;
+            }
             List<Object> parts = PdfObjects.array(resolved);
-            if (parts == null) parts = resolved == null ? List.of() : List.of(resolved);
+            if (parts == null) return new byte[0];
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
             for (Object part : parts) {
                 if (document.resolve(part) instanceof Stream stream) {
-                    byte[] bytes = document.decode(stream);
-                    if (bytes == null) {
-                        warn();
-                        continue;
-                    }
-                    if (out.size() + bytes.length >= PdfFilters.MAX_STREAM_BYTES) {
-                        throw new HandoutException(HandoutException.PDF_LIMIT);
-                    }
+                    byte[] bytes = decodeContent(stream, out.size());
+                    if (bytes == null) continue;
                     out.write(bytes, 0, bytes.length);
                     out.write('\n');
                 }
             }
             return out.toByteArray();
+        }
+
+        private byte[] decodeContent(Stream stream, int used) throws HandoutException {
+            byte[] bytes = document.decode(stream);
+            if (bytes == null) warn();
+            else if (used + bytes.length >= PdfFilters.MAX_STREAM_BYTES) {
+                throw new HandoutException(HandoutException.PDF_LIMIT);
+            }
+            return bytes;
         }
 
         private void warn() {
@@ -266,10 +273,30 @@ final class MiniPdfTextSource implements PdfTextSource {
                             double scale, Matrix tm, Matrix ctm) throws HandoutException {
             Matrix start = tm.times(ctm);
             StringBuilder text = new StringBuilder();
+            // Horizontal text only changes the translation components of the text matrix. Keep the
+            // original per-glyph rounding (including rotated text) without allocating two matrices per glyph.
+            class Cursor implements PdfFont.GlyphConsumer {
+                double x = tm.e();
+                double y = tm.f();
+
+                void advance(double amount) {
+                    x += amount * tm.a();
+                    y += amount * tm.b();
+                }
+
+                @Override
+                public void accept(String mapped, double width, boolean space) throws HandoutException {
+                    if (++glyphs > 1_000_000) throw new HandoutException(HandoutException.PDF_LIMIT);
+                    if (mapped == null) unknown++;
+                    else text.append(mapped);
+                    if (text.length() > HandoutSlicer.MAX_DOCUMENT_CHARS) throw new HandoutException(HandoutException.PDF_LIMIT);
+                    advance((width / 1000.0 * size + charSpace + (space ? wordSpace : 0)) * scale);
+                }
+            }
+            Cursor cursor = new Cursor();
             for (Object item : items) {
                 if (item instanceof Double adjustment) {
                     if (text.length() > HandoutSlicer.MAX_DOCUMENT_CHARS) throw new HandoutException(HandoutException.PDF_LIMIT);
-                    double tx = -adjustment / 1000.0 * size * scale;
                     // A big gap inside TJ is a word break that was not written as a space.
                     if (font.monospace && adjustment < -0.5 * font.typicalWidth) {
                         int spaces = (int) Math.min(120, Math.round(-adjustment / font.typicalWidth));
@@ -277,31 +304,24 @@ final class MiniPdfTextSource implements PdfTextSource {
                     } else if (adjustment < -250 && text.length() > 0 && text.charAt(text.length() - 1) != ' ') {
                         text.append(' ');
                     }
-                    tm = Matrix.translate(tx, 0).times(tm);
+                    cursor.advance(-adjustment / 1000.0 * size * scale);
                 } else if (item instanceof Str str) {
-                    for (PdfFont.Glyph glyph : font.decode(str.bytes())) {
-                        if (++glyphs > 1_000_000 || text.length() > HandoutSlicer.MAX_DOCUMENT_CHARS) {
-                            throw new HandoutException(HandoutException.PDF_LIMIT);
-                        }
-                        if (glyph.unknown()) unknown++;
-                        text.append(glyph.text());
-                        double tx = (glyph.width() / 1000.0 * size + charSpace + (glyph.wordSpace() ? wordSpace : 0)) * scale;
-                        tm = Matrix.translate(tx, 0).times(tm);
-                    }
+                    font.decode(str.bytes(), cursor);
                 }
             }
-            if (text.length() == 0) return tm;
+            Matrix next = new Matrix(tm.a(), tm.b(), tm.c(), tm.d(), cursor.x, cursor.y);
+            if (text.length() == 0) return next;
             chars += text.length();
             if (chars > HandoutSlicer.MAX_DOCUMENT_CHARS || runs.size() >= 200_000) {
                 throw new HandoutException(HandoutException.PDF_LIMIT);
             }
-            Matrix end = tm.times(ctm);
+            Matrix end = next.times(ctm);
             double fontSize = Math.abs(size) * Math.max(start.scaleY(), 1e-6);
             if (fontSize <= 0) fontSize = 1;
             double charWidth = font.typicalWidth / 1000.0 * Math.abs(size) * scale * start.scaleX();
             runs.add(new Run(text.toString(), start.e(), end.e(), start.f(), fontSize, font.baseName, font.monospace,
                     charWidth > 0 ? charWidth : fontSize * 0.6));
-            return tm;
+            return next;
         }
 
         private void xobject(Map<String, Object> resources, Name name, Matrix ctm, int depth) throws HandoutException {

@@ -7,11 +7,13 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 
 /**
  * Local handout recall for one tutor request: BM25 over English words and Chinese character pairs, plus exact
@@ -54,84 +56,103 @@ public final class HandoutRecall {
     }
 
     public static List<HandoutExcerpt> recall(List<Source> sources, String lessonId, String query, String code,
-                                               java.util.function.BooleanSupplier cancelled) {
-        List<Item> items = new ArrayList<>();
-        Map<String, List<Item>> byDoc = new LinkedHashMap<>();
-        for (int d = 0; d < sources.size(); d++) {
-            if (cancelled.getAsBoolean()) return List.of();
-            Source source = sources.get(d);
-            for (HandoutModels.Section section : source.sections()) {
-                Item item = new Item(source, d, section, weight(source.binding(), section, lessonId));
-                items.add(item);
-                byDoc.computeIfAbsent(source.docKey(), key -> new ArrayList<>()).add(item);
-            }
-        }
-        if (items.isEmpty()) return List.of();
+                                              BooleanSupplier cancelled) {
+        return recall(sources.size(), sources::get, lessonId, query, code, cancelled);
+    }
+
+    /** Reads one document by stable position. A missing document is skipped. */
+    @FunctionalInterface
+    public interface SourceReader<E extends Exception> {
+        Source read(int index) throws E;
+    }
+
+    /**
+     * The storage thread keeps the catalogue stable for the duration of a search. Retain only scores
+     * and positions between documents so a large course cannot pin every evicted document in memory.
+     */
+    public static <E extends Exception> List<HandoutExcerpt> recall(int size, SourceReader<E> reader,
+            String lessonId, String query, String code, BooleanSupplier cancelled) throws E {
+        if (size == 0 || cancelled.getAsBoolean()) return List.of();
         String fullQuery = (query == null ? "" : query) + "\n" + (code == null ? "" : code);
-        Map<String, Integer> queryTerms = counts(tokens(fullQuery));
-        Set<String> querySymbols = new HashSet<>(JavaSymbols.extract(fullQuery));
-        if (queryTerms.isEmpty() && querySymbols.isEmpty()) return List.of();
+        Map<String, Term> terms = new HashMap<>();
+        TextTokens.forEach(fullQuery, word -> terms.computeIfAbsent(word, key -> new Term()));
+        Set<String> symbols = new HashSet<>(JavaSymbols.extract(fullQuery));
+        if (terms.isEmpty() && symbols.isEmpty()) return List.of();
 
-        Map<String, Integer> df = new HashMap<>();
+        List<Candidate> candidates = new ArrayList<>();
         long totalLength = 0;
-        for (Item item : items) {
+        int sections = 0;
+        for (int d = 0; d < size; d++) {
             if (cancelled.getAsBoolean()) return List.of();
-            item.terms = counts(tokens(item.section.heading + "\n" + plain(item.section)));
-            for (String term : item.terms.keySet()) df.merge(term, 1, Integer::sum);
-            item.length = item.terms.values().stream().mapToInt(Integer::intValue).sum();
-            totalLength += item.length;
-        }
-        double average = Math.max(1, (double) totalLength / items.size());
-        int n = items.size();
-        for (Item item : items) {
-            if (cancelled.getAsBoolean()) return List.of();
-            double bm25 = 0;
-            for (Map.Entry<String, Integer> term : queryTerms.entrySet()) {
-                Integer tf = item.terms.get(term.getKey());
-                if (tf == null) continue;
-                int docs = df.getOrDefault(term.getKey(), 0);
-                double idf = Math.log(1 + (n - docs + 0.5) / (docs + 0.5));
-                bm25 += idf * tf * (K1 + 1) / (tf + K1 * (1 - B + B * item.length / average));
-            }
-            int symbols = 0;
-            for (String symbol : item.section.symbols) if (querySymbols.contains(symbol)) symbols++;
-            item.score = (bm25 + SYMBOL_BONUS * symbols) * item.weight;
-        }
-
-        List<Item> ranked = new ArrayList<>(items);
-        ranked.removeIf(item -> item.score <= 0);
-        ranked.sort(Comparator.comparingDouble((Item item) -> item.score).reversed()
-                .thenComparingInt(item -> item.docIndex).thenComparingInt(item -> item.section.order));
-        List<Item> hits = ranked.subList(0, Math.min(TOP_K, ranked.size()));
-        boolean steps = isStepQuestion(query);
-
-        // Hits first, then their neighbouring steps, each added only while the budget allows.
-        List<Item> wanted = new ArrayList<>(hits);
-        for (Item hit : hits) {
-            List<Item> doc = byDoc.get(hit.source.docKey());
-            int at = doc.indexOf(hit);
-            int before = 1;
-            int after = steps ? 2 : 1;
-            for (int i = Math.max(0, at - before); i <= Math.min(doc.size() - 1, at + after); i++) {
-                if (!wanted.contains(doc.get(i))) wanted.add(doc.get(i));
+            Source source = reader.read(d);
+            if (source == null) continue;
+            for (int i = 0; i < source.sections().size(); i++) {
+                if (cancelled.getAsBoolean()) return List.of();
+                HandoutModels.Section section = source.sections().get(i);
+                Candidate candidate = new Candidate(new Position(d, i), section.order,
+                        weight(source.binding(), section, lessonId));
+                candidate.count(section, terms, symbols);
+                // Even sections with no hits affect BM25 length normalization and document frequency.
+                totalLength += candidate.length;
+                sections++;
+                if (candidate.matches()) candidates.add(candidate);
             }
         }
-        List<Item> chosen = new ArrayList<>();
+        if (candidates.isEmpty()) return List.of();
+        double average = Math.max(1, (double) totalLength / sections);
+        for (Term term : terms.values()) {
+            term.idf = Math.log(1 + (sections - term.sections + 0.5) / (term.sections + 0.5));
+        }
+        List<Candidate> hits = new ArrayList<>(TOP_K + 1);
+        for (Candidate candidate : candidates) {
+            if (cancelled.getAsBoolean()) return List.of();
+            candidate.score(terms, average);
+            int rank = 0;
+            while (rank < hits.size() && BEST_FIRST.compare(hits.get(rank), candidate) <= 0) rank++;
+            if (rank < TOP_K) {
+                hits.add(rank, candidate);
+                if (hits.size() > TOP_K) hits.remove(TOP_K);
+            }
+        }
+        return excerpts(hits, reader, isStepQuestion(query), cancelled);
+    }
+
+    private static <E extends Exception> List<HandoutExcerpt> excerpts(List<Candidate> hits,
+            SourceReader<E> reader, boolean steps, BooleanSupplier cancelled) throws E {
+        // Only the winning documents may need a second read, usually from the existing bounded cache.
+        Map<Integer, Source> documents = new HashMap<>();
+        Set<Position> direct = new LinkedHashSet<>();
+        for (Candidate hit : hits) {
+            if (cancelled.getAsBoolean()) return List.of();
+            int index = hit.position.document();
+            if (!documents.containsKey(index)) documents.put(index, reader.read(index));
+            Source source = documents.get(index);
+            if (source != null && hit.position.section() < source.sections().size()) direct.add(hit.position);
+        }
+
+        // Reserve the budget for direct hits first, then add neighbouring steps without duplicates.
+        Set<Position> wanted = new LinkedHashSet<>(direct);
+        for (Position hit : direct) {
+            int count = documents.get(hit.document()).sections().size();
+            int last = Math.min(count - 1, hit.section() + (steps ? 2 : 1));
+            for (int i = Math.max(0, hit.section() - 1); i <= last; i++) wanted.add(new Position(hit.document(), i));
+        }
+        record Selection(int document, HandoutExcerpt excerpt) {}
+        List<Selection> chosen = new ArrayList<>();
         int total = 0;
-        for (Item item : wanted) {
-            String text = excerptText(item.section);
+        for (Position position : wanted) {
+            if (cancelled.getAsBoolean()) return List.of();
+            Source source = documents.get(position.document());
+            HandoutModels.Section section = source.sections().get(position.section());
+            String text = excerptText(section);
             if (text.isBlank() || total + text.length() > MAX_TOTAL_CHARS) continue;
-            item.text = text;
             total += text.length();
-            chosen.add(item);
+            var excerpt = new HandoutExcerpt(source.docKey(), section.id, source.docTitle(), section.locator,
+                    section.heading, section.order, text, direct.contains(position));
+            chosen.add(new Selection(position.document(), excerpt));
         }
-        chosen.sort(Comparator.comparingInt((Item item) -> item.docIndex).thenComparingInt(item -> item.section.order));
-        List<HandoutExcerpt> excerpts = new ArrayList<>();
-        for (Item item : chosen) {
-            excerpts.add(new HandoutExcerpt(item.source.docKey(), item.section.id, item.source.docTitle(),
-                    item.section.locator, item.section.heading, item.section.order, item.text, hits.contains(item)));
-        }
-        return excerpts;
+        chosen.sort(Comparator.comparingInt(Selection::document).thenComparingInt(s -> s.excerpt().order()));
+        return chosen.stream().map(Selection::excerpt).toList();
     }
 
     static double weight(HandoutModels.Binding binding, HandoutModels.Section section, String lessonId) {
@@ -157,38 +178,62 @@ public final class HandoutRecall {
         return PrivacyFilter.mask(text == null ? "" : text).replace(DATA_BOUNDARY, "CODEMENTOR_DATA_REMOVED");
     }
 
-    private static String plain(HandoutModels.Section section) {
-        StringBuilder all = new StringBuilder(section.text);
-        for (HandoutModels.CodeBlock block : section.codeBlocks) all.append('\n').append(block.code);
-        return all.toString();
-    }
-
     /** Terms as {@link TextTokens#tokens}: English words, camel-case parts and Chinese character pairs. */
     static List<String> tokens(String text) {
         return TextTokens.tokens(text);
     }
 
-    private static Map<String, Integer> counts(List<String> tokens) {
-        Map<String, Integer> counts = new HashMap<>();
-        for (String token : tokens) counts.merge(token, 1, Integer::sum);
-        return counts;
+    private record Position(int document, int section) {}
+
+    private static final class Term {
+        int sections;
+        double idf;
     }
 
-    private static final class Item {
-        final Source source;
-        final int docIndex;
-        final HandoutModels.Section section;
-        final double weight;
-        Map<String, Integer> terms;
-        int length;
-        double score;
-        String text;
+    private static final Comparator<Candidate> BEST_FIRST = Comparator
+            .comparingDouble((Candidate item) -> item.score).reversed()
+            .thenComparingInt(item -> item.position.document()).thenComparingInt(item -> item.order);
 
-        Item(Source source, int docIndex, HandoutModels.Section section, double weight) {
-            this.source = source;
-            this.docIndex = docIndex;
-            this.section = section;
+    private static final class Candidate {
+        final Position position;
+        final int order;
+        final double weight;
+        final Map<Term, Integer> frequencies = new HashMap<>();
+        int length;
+        int symbols;
+        double score;
+
+        Candidate(Position position, int order, double weight) {
+            this.position = position;
+            this.order = order;
             this.weight = weight;
+        }
+
+        void count(HandoutModels.Section section, Map<String, Term> terms, Set<String> querySymbols) {
+            Consumer<String> count = token -> {
+                length++;
+                Term term = terms.get(token);
+                if (term != null) frequencies.merge(term, 1, Integer::sum);
+            };
+            TextTokens.forEach(section.heading, count);
+            TextTokens.forEach(section.text, count);
+            for (HandoutModels.CodeBlock block : section.codeBlocks) TextTokens.forEach(block.code, count);
+            for (Term term : frequencies.keySet()) term.sections++;
+            for (String symbol : section.symbols) if (querySymbols.contains(symbol)) symbols++;
+        }
+
+        boolean matches() {
+            return symbols > 0 || !frequencies.isEmpty();
+        }
+
+        void score(Map<String, Term> terms, double average) {
+            double bm25 = 0;
+            double normalization = K1 * (1 - B + B * length / average);
+            for (Term term : terms.values()) {
+                Integer tf = frequencies.get(term);
+                if (tf != null) bm25 += term.idf * tf * (K1 + 1) / (tf + normalization);
+            }
+            score = (bm25 + SYMBOL_BONUS * symbols) * weight;
         }
     }
 }

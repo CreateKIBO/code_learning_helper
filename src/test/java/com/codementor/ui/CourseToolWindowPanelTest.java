@@ -54,6 +54,50 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         }
     }
 
+    public void testProgressReusesSelectorsAndOnlyVisibleChangesReplaceTheirModels() throws Exception {
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var courses = (JComboBox<?>) named(panel, "我的课程");
+            var lessons = (JComboBox<?>) named(panel, "课节目录");
+            var courseModel = courses.getModel();
+            var lessonModel = lessons.getModel();
+            lessons.setSelectedIndex(0);
+            library.recordResume(courseId, VIDEO + ":2", 1_200);
+            settle();
+            assertSame(courseModel, courses.getModel());
+            assertSame(lessonModel, lessons.getModel());
+            assertEquals("playback does not override browsing", 0, lessons.getSelectedIndex());
+
+            library.rename(courseId, "Java 核心");
+            settle();
+            assertEquals("Java 核心", String.valueOf(courses.getSelectedItem()));
+            assertSame(lessonModel, lessons.getModel());
+            library.setWatched(courseId, VIDEO + ":1", true);
+            settle();
+            assertEquals("第 1 集  数组（已看）", String.valueOf(lessons.getSelectedItem()));
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    public void testQuestionMemoryIsReadOnlyWhenItsCardIsSelected() throws Exception {
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            assertNull(library.cachedQuestionMemory(courseId));
+            var tab = find(panel, CourseMemoryTab.class);
+            ((javax.swing.JTabbedPane) tab.getParent()).setSelectedComponent(tab);
+            settle();
+            assertNull(library.cachedQuestionMemory(courseId));
+            ((javax.swing.JToggleButton) named(panel, "提问记忆")).doClick();
+            settle();
+            assertNotNull(library.cachedQuestionMemory(courseId));
+        } finally {
+            panel.dispose();
+        }
+    }
+
     public void testDraftFollowsSelectedLessonAndCanBeCleared() throws Exception {
         var panel = new CourseToolWindowPanel(getProject());
         try {
@@ -454,9 +498,17 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         try {
             settle();
             assertNotNull("a third segment in the 「记忆」 tab", named(panel, "我的卡点"));
-            assertNotNull(named(panel, "我的学习卡点"));
+            var points = (javax.swing.JList<?>) named(panel, "我的学习卡点");
+            core.flush().get(5, TimeUnit.SECONDS);
+            settle();
+            assertEquals("no anchor view until requested", 0, points.getModel().getSize());
             assertNotNull("the question memory keeps its place and name", named(panel, "这门课的提问记忆"));
             assertTrue("「讲义资料」 is still shown first", ((javax.swing.JToggleButton) named(panel, "讲义资料")).isSelected());
+            panel.showLearnerMemory();
+            core.flush().get(5, TimeUnit.SECONDS);
+            settle();
+            assertTrue(points.getModel().getSize() > 0);
+            ((javax.swing.JTabbedPane) find(panel, CourseMemoryTab.class).getParent()).setSelectedIndex(0);
             var question = (JTextArea) named(panel, "向跟课导师提问");
             question.setText("循环变量起始值为什么从 0 开始？");
             ((JButton) named(panel, "问导师")).doClick();

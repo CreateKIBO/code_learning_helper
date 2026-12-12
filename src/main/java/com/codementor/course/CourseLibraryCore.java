@@ -2,6 +2,7 @@ package com.codementor.course;
 
 import com.codementor.course.CourseData.Catalog;
 import com.codementor.course.CourseData.Course;
+import com.codementor.course.CourseData.CourseChoice;
 import com.codementor.course.CourseData.CourseView;
 import com.codementor.course.CourseData.Lesson;
 import com.codementor.course.CourseData.Migration;
@@ -301,6 +302,12 @@ public final class CourseLibraryCore {
     }
 
     // ------------------------------------------------------------------ catalogue reads
+
+    public List<CourseChoice> courseChoices() {
+        synchronized (lock) {
+            return catalog.courses.stream().map(course -> new CourseChoice(course.id, course.title)).toList();
+        }
+    }
 
     public List<CourseView> courses() {
         synchronized (lock) {

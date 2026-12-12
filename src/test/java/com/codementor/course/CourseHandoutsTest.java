@@ -211,6 +211,23 @@ class CourseHandoutsTest {
     }
 
     @Test
+    void recallCanReopenWinningSectionsEvictedDuringTheScan() throws Exception {
+        CourseLibraryCore core = open();
+        CourseView view = core.importCourse(CourseLibraryCoreTest.course(CourseLibraryCoreTest.VIDEO, "Java",
+                CourseLibraryCoreTest.VIDEO));
+        var handouts = core.handouts();
+        var first = await(handouts.add(view.id(), HandoutImporter.paste("数组讲义", HANDOUT), Binding.course()));
+        for (int i = 0; i < CourseHandouts.MAX_CACHED_DOCS; i++) {
+            await(handouts.add(view.id(), HandoutImporter.paste("课程 " + i, "集合遍历的练习 " + i), Binding.course()));
+        }
+
+        var excerpts = await(handouts.recall(view.id(), view.lessons().get(0).id(), "最大值", "scores"));
+        assertTrue(excerpts.stream().anyMatch(e -> e.hit() && e.docKey().equals(first.docKey())
+                && e.text().contains("scores.length")), excerpts.toString());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
     void reopenedLibraryRecallsFromDiskAndRemovingTheCourseLeavesNothing() throws Exception {
         CourseLibraryCore core = open();
         CourseView view = core.importCourse(CourseLibraryCoreTest.course(CourseLibraryCoreTest.VIDEO, "Java",

@@ -116,14 +116,12 @@ public final class CourseHandouts {
             synchronized (core.lock()) {
                 entries = new ArrayList<>(index.docs);
             }
-            List<HandoutRecall.Source> sources = new ArrayList<>();
-            for (DocEntry entry : entries) {
-                if (request.isCancelled()) return List.of();
+            return HandoutRecall.recall(entries.size(), position -> {
+                DocEntry entry = entries.get(position);
                 Document document = loadDocument(courseId, entry.docKey);
-                if (document == null) continue;
-                sources.add(new HandoutRecall.Source(entry.docKey, entry.title, entry.binding.copy(), document.sections));
-            }
-            return HandoutRecall.recall(sources, lessonId, query, code, request::isCancelled);
+                return document == null ? null
+                        : new HandoutRecall.Source(entry.docKey, entry.title, entry.binding, document.sections);
+            }, lessonId, query, code, request::isCancelled);
         });
     }
 
