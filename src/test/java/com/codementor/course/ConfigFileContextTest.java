@@ -182,12 +182,12 @@ class ConfigFileContextTest {
     void yamlBlockScalarValuesAreMasked() {
         assertEquals("db:\n  password: |\n    ***\n    ***\n  user: root\n",
                 PrivacyFilter.maskConfig("db:\n  password: |\n    s3cretOne\n    s3cretTwo\n  user: root\n"));
-        assertEquals("password: ***\n  ***\n", PrivacyFilter.maskConfig("password: >-\n  s3cretValue\n"));
+        assertEquals("password: >-\n  ***\n", PrivacyFilter.maskConfig("password: >-\n  s3cretValue\n"));
         assertEquals("- \"db.token\": | # note\n    ***\n",
                 PrivacyFilter.maskConfig("- \"db.token\": | # note\n    s3cretValue\n"));
         assertEquals("password: |\n  ${DB_PASSWORD}\n", PrivacyFilter.maskConfig("password: |\n  ${DB_PASSWORD}\n"));
         assertEquals("description: |\n  password rules\n", PrivacyFilter.maskConfig("description: |\n  password rules\n"));
-        assertEquals("password: plainSecret", PrivacyFilter.maskConfig("password: plainSecret"));
+        assertEquals("password: ***", PrivacyFilter.maskConfig("password: plainSecret"));
     }
 
     @Test

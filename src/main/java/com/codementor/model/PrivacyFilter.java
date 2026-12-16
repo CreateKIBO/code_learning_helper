@@ -2,6 +2,8 @@ package com.codementor.model;
 
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -151,7 +153,10 @@ public final class PrivacyFilter {
         String result = maskXmlValues(content);
         result = maskYamlBlockScalars(result);
         result = maskGradleSpaceArguments(result);
-        return mask(result);
+        List<Integer> indicatorLines = new ArrayList<>();
+        List<String> indicators = new ArrayList<>();
+        result = protectYamlBlockIndicators(result, indicatorLines, indicators);
+        return restoreYamlBlockIndicators(mask(result), indicatorLines, indicators);
     }
 
     private static String maskXmlValues(String content) {
@@ -255,6 +260,49 @@ public final class PrivacyFilter {
         while (start < end && Character.isWhitespace(text.charAt(start))) start++;
         while (end > start && Character.isWhitespace(text.charAt(end - 1))) end--;
         return text.substring(0, start) + MASK + text.substring(end);
+    }
+
+    /** Placeholder that {@link #looksLikeLiteralSecret} leaves unchanged, used to hide a block indicator from {@link #mask}. */
+    private static final String YAML_BLOCK_INDICATOR_HOLD = "${}";
+
+    private static final Pattern YAML_BLOCK_INDICATOR = Pattern.compile(
+            "^([ \\t]*(?:-[ \\t]+)*(?:\"(?:" + KEY_NAME + ")\"|'(?:" + KEY_NAME + ")'|(?:" + KEY_NAME + "))"
+                    + "[ \\t]*:[ \\t]*)([|>](?:[+-]?[1-9]?|[1-9][+-]?))");
+
+    /**
+     * {@link #mask} treats {@code |} and {@code >} as unquoted values. Those characters are YAML block
+     * syntax, not secrets, so hide them until the generic mask has run.
+     */
+    private static String protectYamlBlockIndicators(
+            String input, List<Integer> indicatorLines, List<String> indicators) {
+        String[] lines = input.split("\n", -1);
+        for (int i = 0; i < lines.length; i++) {
+            String line = lines[i];
+            String bare = stripCarriageReturn(line);
+            if (!YAML_BLOCK_HEADER.matcher(bare).matches()) continue;
+            Matcher indicator = YAML_BLOCK_INDICATOR.matcher(bare);
+            if (!indicator.find()) continue;
+            indicatorLines.add(i);
+            indicators.add(indicator.group(2));
+            lines[i] = indicator.group(1) + YAML_BLOCK_INDICATOR_HOLD + bare.substring(indicator.end())
+                    + line.substring(bare.length());
+        }
+        return String.join("\n", lines);
+    }
+
+    private static String restoreYamlBlockIndicators(
+            String input, List<Integer> indicatorLines, List<String> indicators) {
+        if (indicators.isEmpty()) return input;
+        String[] lines = input.split("\n", -1);
+        for (int n = 0; n < indicators.size(); n++) {
+            int i = indicatorLines.get(n);
+            if (i >= lines.length) continue;
+            int at = lines[i].indexOf(YAML_BLOCK_INDICATOR_HOLD);
+            if (at < 0) continue;
+            lines[i] = lines[i].substring(0, at) + indicators.get(n)
+                    + lines[i].substring(at + YAML_BLOCK_INDICATOR_HOLD.length());
+        }
+        return String.join("\n", lines);
     }
 
     /**
