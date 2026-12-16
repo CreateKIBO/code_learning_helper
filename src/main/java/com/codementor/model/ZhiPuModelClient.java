@@ -151,7 +151,7 @@ public final class ZhiPuModelClient implements ReviewService {
                 new OperationMessages("", "跟课结果格式不正确：", "跟课请求失败：", "跟课请求失败，请重试。"),
                 apiKey -> {
 
-                    String body = buildRequestBody(config, CourseTutor.instructions(request.task(), request.hasFileContext()),
+                    String body = buildRequestBody(config, CourseTutor.instructions(request),
                             request.data(), true, DEFAULT_MAX_TOKENS);
                     return sendAndParseWithRetry(transport, config, apiKey, body, requestId, "跟课辅导", stillAllowed,
                             content -> {

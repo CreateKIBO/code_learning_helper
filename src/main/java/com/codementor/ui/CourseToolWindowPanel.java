@@ -19,6 +19,7 @@ import com.codementor.learning.memory.LearnerMemoryBridge;
 import com.codementor.learning.memory.LearnerMemorySelector;
 import com.codementor.learning.memory.LearnerMemoryService;
 import com.codementor.learning.memory.LearnerSignal;
+import com.codementor.lang.SourceLanguages;
 import com.codementor.course.LocalCourseSource;
 import com.codementor.course.LocalSubtitleParser;
 import com.codementor.course.ProjectCourseState;
@@ -170,6 +171,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JButton bind = button("绑定当前方法", this::bindMethod);
     private final JButton openPractice = button("回到练习", this::openPractice);
     private final JButton check = button("检查练习", this::assess);
+    /** Practice binding and checking use Java PSI: only in an IDE with the Java plugin (not PyCharm). */
+    private final boolean javaPractice = SourceLanguages.javaAvailable();
     private final JButton seek = button("回看课程依据", this::seekEvidence);
     private final JButton selfTest = button("回答自测", this::answerSelfTest);
     private final JButton ask = button("问导师", this::ask);
@@ -307,6 +310,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         practiceTop.setBorder(BorderFactory.createCompoundBorder(
                 JBUI.Borders.customLineBottom(JBColor.border()),
                 JBUI.Borders.empty(4, 2)));
+        if (!javaPractice) {
+            String javaOnly = "绑定练习和检查练习只支持 Java 方法，需要在 IntelliJ IDEA 中使用。";
+            bind.setToolTipText(javaOnly);
+            check.setToolTipText(javaOnly);
+        }
         practiceTop.add(bind);
         practiceTop.add(openPractice);
         practiceTop.add(check);
@@ -333,7 +341,10 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         composer.add(new RoundedInputPanel(question), BorderLayout.NORTH);
         JPanel questionActions = new JPanel(new BorderLayout(JBUI.scale(4), 0));
         attachCode.setFont(JBUI.Fonts.smallFont());
-        attachCode.setToolTipText("<html>Java 文件：选区，没有选区时附带光标所在方法。<br>"
+        if (!javaPractice) attachCode.setText("附带当前选区或函数（含配置文件）");
+        attachCode.setToolTipText("<html>" + (javaPractice ? "Java 文件：选区，没有选区时附带光标所在方法。<br>" : "")
+                + "Python 文件：选区，没有选区时附带光标所在的 def / async def 函数（最多 "
+                + com.codementor.course.ConfigFileContext.MAX_SELECTION_CHARS + " 字），不在函数里时附带光标附近一段。<br>"
                 + "XML、YAML、properties、Gradle、TOML、JSON 配置文件：选区（最多 "
                 + com.codementor.course.ConfigFileContext.MAX_SELECTION_CHARS + " 字），没有选区时附带光标附近一段（最多 "
                 + com.codementor.course.ConfigFileContext.MAX_NEARBY_CHARS + " 字）。<br>"
@@ -389,11 +400,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         earlierItem.addActionListener(event -> markEarlier());
         menu.addSeparator();
         var bindItem = menu.add("绑定当前 Java 方法为练习");
-        bindItem.setEnabled(lesson != null && operation == null);
+        bindItem.setEnabled(javaPractice && lesson != null && operation == null);
         bindItem.addActionListener(event -> bindMethod());
         ExerciseView exercise = lesson == null ? null : exercises.exercise(courseId, lessonId);
         var checkItem = menu.add("检查本集练习");
-        checkItem.setEnabled(lesson != null && operation == null && exercise != null && exercise.bound());
+        checkItem.setEnabled(javaPractice && lesson != null && operation == null && exercise != null && exercise.bound());
         checkItem.addActionListener(event -> assess());
         menu.addSeparator();
         boolean canImport = lesson != null && course != null && operation == null && !handoutFlow.isBusy();
@@ -644,10 +655,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         for (var control : lessonControls) {
             control.setEnabled(available);
         }
+        bind.setEnabled(available && javaPractice);
         notesEditor.setEditable(lesson != null && content != null);
         next.setEnabled(available && lessons.getSelectedIndex() + 1 < lessons.getItemCount());
-        openPractice.setEnabled(bound);
-        check.setEnabled(bound);
+        openPractice.setEnabled(bound && javaPractice);
+        check.setEnabled(bound && javaPractice);
         selfTest.setEnabled(available && !exercise.selfTest().isBlank());
         seek.setEnabled(available && !evidenceClips(exercise.assessment()).isEmpty());
         cancel.setEnabled(!idle);
@@ -1425,8 +1437,10 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             sendTutor(task, capture, input, id, lessonKey, null, null, LearnerMemorySelector.Injection.EMPTY);
             return;
         }
-        // Handout recall and learner memory are steered by Java code only; a configuration file piece is left out.
-        String code = capture == null || !capture.isJava() ? "" : capture.context().getCode();
+        // Handout recall is steered by source code (Java or Python), learner memory by Java only (its entries point at
+        // Java code); a configuration file piece steers neither.
+        String code = capture == null || !capture.isCode() ? "" : capture.context().getCode();
+        String learnerCode = capture == null || !capture.isJava() ? "" : code;
         String query = switch (task) {
             case QUESTION -> input;
             case ASSESSMENT -> target == null ? "" : target.title();
@@ -1436,7 +1450,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         runIo("正在整理学习记忆…", () -> {
             var hints = courseMemory == null ? null : CourseQuestionMemory.hints(courseMemory, view, PrivacyFilter.mask(input));
             var injection = includeLearner
-                    ? LearnerMemoryBridge.selectForCourse(learner.snapshot(), query + "\n" + code, id, hints)
+                    ? LearnerMemoryBridge.selectForCourse(learner.snapshot(), query + "\n" + learnerCode, id, hints)
                     : LearnerMemorySelector.Injection.EMPTY;
             return new TutorMemory(hints, injection);
         }, memory -> {

@@ -8,6 +8,8 @@ import com.codementor.course.CourseLibraryCore;
 import com.codementor.course.LessonContent;
 import com.codementor.course.LocalCourseSource;
 import com.codementor.course.SharedCourseLibrary;
+import com.codementor.lang.SourceLanguage;
+import com.codementor.lang.SourceLanguages;
 import com.codementor.privacy.OutboundRequestGuard;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.Disposable;
@@ -25,8 +27,6 @@ import com.intellij.openapi.wm.IdeFocusManager;
 import com.intellij.openapi.wm.IdeFrame;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
-import com.intellij.psi.PsiMethod;
-import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.ui.JBColor;
 import com.intellij.util.concurrency.AppExecutorUtil;
@@ -704,10 +704,12 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         if (!decision.allowed()) return new SelectionNote(null, decision.reason());
 
         String label = file.getName();
-        PsiMethod method = PsiTreeUtil.getParentOfType(file.findElementAt(editor.getSelectionModel().getSelectionStart()),
-                PsiMethod.class, false);
-        if (method != null) label += " · " + method.getName() + "()";
-        String language = "JAVA".equalsIgnoreCase(file.getFileType().getName()) ? "java" : "";
+        // Java in IntelliJ IDEA, Python anywhere; other files get a fence without a language, as before.
+        SourceLanguage source = SourceLanguages.of(file);
+        String function = source == null ? null
+                : source.functionAt(file, editor.getDocument(), editor.getSelectionModel().getSelectionStart());
+        if (function != null) label += " · " + function + "()";
+        String language = source == null ? "" : source.fence();
         return new SelectionNote("\n" + MarkdownFence.block(label, code, language), null);
     }
 

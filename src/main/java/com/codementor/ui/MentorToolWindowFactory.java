@@ -1,5 +1,6 @@
 package com.codementor.ui;
 
+import com.codementor.lang.SourceLanguages;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
@@ -17,6 +18,8 @@ import org.jetbrains.annotations.NotNull;
  *
  * <p>实现 {@link DumbAware}：即使在"建立索引中"（Dumb Mode）也能打开侧栏，
  * 工厂本身不依赖索引就绪；具体 PSI 读取由后台 ReadAction 完成。
+ *
+ * <p>「代码导师」页依赖 Java PSI，只在有 Java 插件的 IDE（IntelliJ IDEA）创建；PyCharm 等只有「跟课助手」页。
  */
 public class MentorToolWindowFactory implements ToolWindowFactory, DumbAware {
 
@@ -26,11 +29,8 @@ public class MentorToolWindowFactory implements ToolWindowFactory, DumbAware {
 
     @Override
     public void createToolWindowContent(@NotNull Project project, @NotNull ToolWindow toolWindow) {
-        MentorToolWindowPanel panel = new MentorToolWindowPanel(project);
-        Content content = ContentFactory.getInstance().createContent(panel, "代码导师", false);
-        // 内容销毁（如项目关闭）时触发 panel.dispose()，退订会话监听，防止泄漏
-        content.setDisposer(panel);
-        toolWindow.getContentManager().addContent(content);
+        Content content = SourceLanguages.javaAvailable() ? codeMentorContent(project) : null;
+        if (content != null) toolWindow.getContentManager().addContent(content);
 
         CourseToolWindowPanel courses = new CourseToolWindowPanel(project);
         Content courseContent = ContentFactory.getInstance().createContent(courses, "跟课助手", false);
@@ -38,16 +38,25 @@ public class MentorToolWindowFactory implements ToolWindowFactory, DumbAware {
         var manager = toolWindow.getContentManager();
         manager.addContent(courseContent);
         var properties = PropertiesComponent.getInstance(project);
-        if (properties.getBoolean(COURSE_TAB_SELECTED)) manager.setSelectedContent(courseContent);
+        if (content == null || properties.getBoolean(COURSE_TAB_SELECTED)) manager.setSelectedContent(courseContent);
         manager.addContentManagerListener(new ContentManagerListener() {
             @Override
             public void selectionChanged(@NotNull ContentManagerEvent event) {
                 Content selected = manager.getSelectedContent();
-                if (selected == content || selected == courseContent) {
+                if (content != null && (selected == content || selected == courseContent)) {
                     properties.setValue(COURSE_TAB_SELECTED, selected == courseContent, false);
                 }
             }
         });
+    }
+
+    /** Only called with the Java plugin present: the panel and everything behind it use Java PSI. */
+    private static Content codeMentorContent(Project project) {
+        MentorToolWindowPanel panel = new MentorToolWindowPanel(project);
+        Content content = ContentFactory.getInstance().createContent(panel, "代码导师", false);
+        // 内容销毁（如项目关闭）时触发 panel.dispose()，退订会话监听，防止泄漏
+        content.setDisposer(panel);
+        return content;
     }
 
     static void showLearnerMemory(Project project) {
