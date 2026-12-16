@@ -31,6 +31,7 @@ final class CourseStore {
     static final String VERSIONS = "versions.json";
     static final String HANDOUTS_INDEX = "handouts-index.json";
     static final String HANDOUTS_DIR = "handouts";
+    static final String HANDOUT_POINTS = CourseHandoutPoints.FILE;
     private static final long MAX_FILE = 16L * 1024 * 1024;
 
     /** Attempts for the final replace; Windows virus scanners and indexers briefly lock just-written files. */
@@ -84,6 +85,11 @@ final class CourseStore {
     /** {@code <courseKey>/handouts-index.json}: the course's handout documents and their bindings. */
     Path handoutsIndex(String courseId) {
         return courseFile(courseId, HANDOUTS_INDEX);
+    }
+
+    /** {@code <courseKey>/handout-points.json}: generated learning points, one level below the course directory. */
+    Path handoutPointsFile(String courseId) {
+        return courseFile(courseId, HANDOUT_POINTS);
     }
 
     /**

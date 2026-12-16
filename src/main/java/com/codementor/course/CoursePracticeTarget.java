@@ -16,11 +16,26 @@ import com.intellij.psi.PsiManager;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.util.PsiTreeUtil;
 
-/** Resolves persisted practice bindings against the current project and method signature. */
+/**
+ * Resolves persisted practice bindings against the current project and method signature, and captures what a
+ * course question carries from the editor: a Java selection or method, or a piece of a configuration file.
+ */
 public final class CoursePracticeTarget {
-    public record Capture(VirtualFile file, Document document, ReviewContext context) {
+    /**
+     * {@code fileKind} is empty for Java and names the configuration file kind ({@link ConfigFileContext.Kind})
+     * otherwise; only Java captures can be bound or assessed as practice.
+     */
+    public record Capture(VirtualFile file, Document document, ReviewContext context, String fileKind) {
+        public Capture(VirtualFile file, Document document, ReviewContext context) {
+            this(file, document, context, "");
+        }
+
         public boolean changed() {
             return document.getModificationStamp() != context.getDocumentStamp();
+        }
+
+        public boolean isJava() {
+            return fileKind == null || fileKind.isEmpty();
         }
     }
 
@@ -30,7 +45,7 @@ public final class CoursePracticeTarget {
         PsiFile file = PsiDocumentManager.getInstance(project).getPsiFile(target.document());
         if (!(file instanceof PsiJavaFile)) {
             if (methodOnly) throw new IllegalArgumentException("请先在编辑器中打开 Java 文件。");
-            return null;
+            return fromConfigFile(project, target, file);
         }
         checkFile(project, file);
         ContextTarget selected = methodOnly
@@ -42,6 +57,27 @@ public final class CoursePracticeTarget {
             return null;
         }
         return new Capture(file.getVirtualFile(), target.document(), context);
+    }
+
+    /**
+     * A selection in, or the lines around the caret of, a text configuration file (XML, YAML, properties, Gradle,
+     * TOML, JSON). Other files, binary files and blank text attach nothing, as before. The file is checked against
+     * the exclusion rules exactly like a Java file.
+     */
+    private static Capture fromConfigFile(Project project, ContextTarget target, PsiFile file) {
+        VirtualFile virtualFile = file == null ? null : file.getVirtualFile();
+        if (virtualFile == null || virtualFile.getFileType().isBinary()) return null;
+        ConfigFileContext.Kind kind = ConfigFileContext.kindOf(virtualFile.getName());
+        if (kind == null) return null;
+        Document document = target.document();
+        ConfigFileContext.Excerpt excerpt = ConfigFileContext.excerpt(document.getText(), target.selectionStart(),
+                target.selectionEnd(), target.caretOffset(), target.hasSelection());
+        if (excerpt == null) return null;
+        checkFile(project, file);
+        ProjectFilePath.Result path = ProjectFilePath.resolve(project, file);
+        ReviewContext context = ConfigFileContext.context(path.relativePath(), path.insideProject(), kind, excerpt,
+                document.getModificationStamp());
+        return new Capture(virtualFile, document, context, kind.label());
     }
 
     public static Capture resolve(Project project, String relativePath, String methodIdentity) {

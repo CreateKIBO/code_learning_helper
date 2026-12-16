@@ -447,9 +447,17 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
 
     @Override
     public void sample(long generation, String kind, double seconds, String video, int part) {
-        PlaybackTracker.Result result = tracker.accept(generation, kind, seconds, video, part, now());
+        sample(generation, kind, seconds, -1, video, part);
+    }
+
+    @Override
+    public void sample(long generation, String kind, double seconds, double duration, String video, int part) {
+        PlaybackTracker.Result result = tracker.accept(generation, kind, seconds, duration, video, part, now());
         switch (result.outcome()) {
-            case ACCEPTED -> persist(result.persist());
+            case ACCEPTED -> {
+                persist(result.persist());
+                markWatched(result.completed());
+            }
             case OTHER_PART -> followPart(result.part());
             default -> { }
         }
@@ -786,6 +794,16 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
             return;
         }
         course = updated;
+    }
+
+    /** Played through to the end: marked like 「标记已看」, which updates the course progress and the lesson list. */
+    private void markWatched(@Nullable PlaybackTracker.Completed completed) {
+        if (completed == null) return;
+        try {
+            library.setWatched(completed.courseId(), completed.lessonId(), true);
+        } catch (IllegalStateException removed) {
+            LOG.debug(removed);
+        }
     }
 
     private void persist(@Nullable PlaybackTracker.Persist persist) {
