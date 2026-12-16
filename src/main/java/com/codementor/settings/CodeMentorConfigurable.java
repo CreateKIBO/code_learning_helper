@@ -424,7 +424,7 @@ public final class CodeMentorConfigurable implements Configurable {
         }
     }
 
-    /** The code mentor (and its Java PSI) exists only with the Java plugin; PyCharm has nothing to cancel. */
+    /** The code mentor (and its Java PSI) exists only with the Java plugin; PyCharm, GoLand and CLion have nothing to cancel. */
     private static void cancelCodeMentor(Project project) {
         if (SourceLanguages.javaAvailable()) ReviewCoordinator.getInstance(project).cancelAll();
     }

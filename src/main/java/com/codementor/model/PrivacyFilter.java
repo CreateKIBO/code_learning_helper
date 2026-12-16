@@ -28,9 +28,15 @@ public final class PrivacyFilter {
                     + "-----END [A-Z ]*PRIVATE KEY-----",
             Pattern.CASE_INSENSITIVE);
 
+    /**
+     * 键值分隔符：{@code :}、{@code =}，以及 Go/Pascal 的 {@code :=}。比较运算 {@code ==}（以及 {@code ===}）不是赋值，
+     * 不再把第二个 {@code =} 当作取值遮成 {@code =***}；{@code x := …} 也不再变成 {@code x :***}。
+     */
+    private static final String SEPARATOR = "(?::=|[:=](?!=))";
+
     /** Java、JSON、properties 和 YAML 中带引号的键值赋值。 */
     private static final Pattern QUOTED_ASSIGNMENT = Pattern.compile(
-            "(?m)([\\\"']?(" + KEY_NAME + ")[\\\"']?\\s*[:=]\\s*)"
+            "(?m)([\\\"']?(" + KEY_NAME + ")[\\\"']?\\s*" + SEPARATOR + "\\s*)"
                     + "(?:\\\"((?:\\\\.|[^\\\"\\\\\\r\\n])*)\\\""
                     + "|'((?:\\\\.|[^'\\\\\\r\\n])*)'"
                     + "|`((?:\\\\.|[^`\\\\\\r\\n])*)`)"
@@ -45,7 +51,7 @@ public final class PrivacyFilter {
 
     /** properties、YAML、.env 等不带引号的简单字面量。 */
     private static final Pattern UNQUOTED_ASSIGNMENT = Pattern.compile(
-            "(?m)([\\\"']?(" + KEY_NAME + ")[\\\"']?\\s*[:=]\\s*)"
+            "(?m)([\\\"']?(" + KEY_NAME + ")[\\\"']?\\s*" + SEPARATOR + "\\s*)"
                     + "([^\\s,;#&}\\]\\)\\(\\\"'`]+)"
     );
 
@@ -157,6 +163,30 @@ public final class PrivacyFilter {
         List<String> indicators = new ArrayList<>();
         result = protectYamlBlockIndicators(result, indicatorLines, indicators);
         return restoreYamlBlockIndicators(mask(result), indicatorLines, indicators);
+    }
+
+    /** C/C++ 宏定义的字符串值：{@code #define DB_PASSWORD "…"}。 */
+    private static final Pattern C_DEFINE_STRING = Pattern.compile(
+            "(?m)^([ \\t]*#[ \\t]*define[ \\t]+(" + KEY_NAME + ")[ \\t]+)"
+                    + "\"((?:\\\\.|[^\"\\\\\r\n])*)\"");
+
+    /**
+     * 附带的 Go、C、C++ 代码片段的脱敏：先遮盖 C/C++ {@code #define} 里敏感名称下的字符串值，再按 {@link #mask} 处理
+     * （Go 的 {@code :=} 由 {@link #mask} 的分隔符覆盖）。
+     */
+    public static String maskSourceCode(String content) {
+        if (content == null || content.isEmpty()) return content;
+        Matcher define = C_DEFINE_STRING.matcher(content);
+        StringBuffer result = new StringBuffer(content.length());
+        while (define.find()) {
+            if (!isSensitiveKey(define.group(2)) || !looksLikeLiteralSecret(define.group(3))) {
+                define.appendReplacement(result, Matcher.quoteReplacement(define.group()));
+                continue;
+            }
+            define.appendReplacement(result, Matcher.quoteReplacement(define.group(1) + "\"" + MASK + "\""));
+        }
+        define.appendTail(result);
+        return mask(result.toString());
     }
 
     private static String maskXmlValues(String content) {

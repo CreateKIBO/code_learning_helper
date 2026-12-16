@@ -15,15 +15,16 @@ import com.intellij.psi.PsiFile;
 /**
  * Resolves persisted practice bindings against the current project and method signature, and captures what a
  * course question carries from the editor: source code ({@link SourceLanguages}: a Java selection or method in
- * IntelliJ IDEA, a Python selection or function in any IDE), or a piece of a configuration file.
+ * IntelliJ IDEA, a Python, Go, C or C++ selection or function in any IDE), or a piece of a configuration file.
  *
  * <p>Only platform classes are used here, so this loads in PyCharm; Java PSI stays in
  * {@link com.codementor.lang.JavaSourceLanguage}, reached only when the Java plugin is present.
  */
 public final class CoursePracticeTarget {
     /**
-     * {@code fileKind} is empty for Java, {@link SourceLanguages#PYTHON} for Python, and names the configuration
-     * file kind ({@link ConfigFileContext.Kind}) otherwise; only Java captures can be bound or assessed as practice.
+     * {@code fileKind} is empty for Java, names the language for Python, Go, C and C++ ({@link SourceLanguages}),
+     * and the configuration file kind ({@link ConfigFileContext.Kind}) otherwise; only Java captures can be bound or
+     * assessed as practice.
      */
     public record Capture(VirtualFile file, Document document, ReviewContext context, String fileKind) {
         public Capture(VirtualFile file, Document document, ReviewContext context) {
@@ -38,7 +39,7 @@ public final class CoursePracticeTarget {
             return fileKind == null || fileKind.isEmpty();
         }
 
-        /** Java or another source language such as Python; {@code false} for a configuration file piece. */
+        /** Java or another source language (Python, Go, C, C++); {@code false} for a configuration file piece. */
         public boolean isCode() {
             return isJava() || SourceLanguages.isSourceKind(fileKind);
         }

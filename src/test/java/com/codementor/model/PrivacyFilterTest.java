@@ -100,6 +100,28 @@ class PrivacyFilterTest {
     }
 
     @Test
+    void goShortDeclarationsAreAssignmentsButComparisonsAreNot() {
+        String masked = PrivacyFilter.mask("""
+                password := "%s"
+                apiToken := `%s`
+                """.formatted("go-password", "go-raw-token"));
+        assertNotPresent(masked, "go-password", "go-raw-token");
+        assertTrue(masked.contains("password := \"***\""), masked);
+        assertTrue(masked.contains("apiToken := `***`"), masked);
+
+        // Comparisons are left as they are instead of becoming "=*** null" or ":*** getToken()".
+        String comparisons = """
+                if (password == null) return;
+                if (token != null && secret === undefined) {}
+                ok := token == ""
+                """;
+        assertEquals(comparisons, PrivacyFilter.mask(comparisons));
+        assertFalse(PrivacyFilter.mask("token := getToken()").contains(":***"));
+        assertEquals("String password = \"***\";",
+                PrivacyFilter.mask("String password = \"%s\";".formatted("java-password")));
+    }
+
+    @Test
     void isNullSafeAndIdempotent() {
         assertNull(PrivacyFilter.mask(null));
         assertEquals("", PrivacyFilter.mask(""));

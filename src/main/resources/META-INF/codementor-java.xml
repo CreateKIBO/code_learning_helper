@@ -1,5 +1,5 @@
 <idea-plugin>
-    <!-- 只在有 com.intellij.java 的 IDE（IntelliJ IDEA）加载。PyCharm 等跳过此文件，代码导师侧栏页也不创建。 -->
+    <!-- 只在有 com.intellij.java 的 IDE（IntelliJ IDEA）加载。PyCharm、GoLand、CLion 等跳过此文件，代码导师侧栏页也不创建。 -->
     <!-- 代码导师：评审 / 解释 / 问导师 / 下一步，依赖 Java PSI。注册内容与拆分前相同。 -->
     <actions>
         <action id="CodeMentor.NextStep"

@@ -171,7 +171,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final JButton bind = button("绑定当前方法", this::bindMethod);
     private final JButton openPractice = button("回到练习", this::openPractice);
     private final JButton check = button("检查练习", this::assess);
-    /** Practice binding and checking use Java PSI: only in an IDE with the Java plugin (not PyCharm). */
+    /** Practice binding and checking use Java PSI: only in an IDE with the Java plugin (not PyCharm, GoLand, CLion). */
     private final boolean javaPractice = SourceLanguages.javaAvailable();
     private final JButton seek = button("回看课程依据", this::seekEvidence);
     private final JButton selfTest = button("回答自测", this::answerSelfTest);
@@ -345,6 +345,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         attachCode.setToolTipText("<html>" + (javaPractice ? "Java 文件：选区，没有选区时附带光标所在方法。<br>" : "")
                 + "Python 文件：选区，没有选区时附带光标所在的 def / async def 函数（最多 "
                 + com.codementor.course.ConfigFileContext.MAX_SELECTION_CHARS + " 字），不在函数里时附带光标附近一段。<br>"
+                + "Go、C、C++ 文件：同样按选区、光标所在函数（Go 的 func，C/C++ 的函数定义）、光标附近一段的顺序附带。<br>"
                 + "XML、YAML、properties、Gradle、TOML、JSON 配置文件：选区（最多 "
                 + com.codementor.course.ConfigFileContext.MAX_SELECTION_CHARS + " 字），没有选区时附带光标附近一段（最多 "
                 + com.codementor.course.ConfigFileContext.MAX_NEARBY_CHARS + " 字）。<br>"
@@ -1437,7 +1438,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             sendTutor(task, capture, input, id, lessonKey, null, null, LearnerMemorySelector.Injection.EMPTY);
             return;
         }
-        // Handout recall is steered by source code (Java or Python), learner memory by Java only (its entries point at
+        // Handout recall is steered by source code (Java, Python, Go, C, C++), learner memory by Java only (its entries point at
         // Java code); a configuration file piece steers neither.
         String code = capture == null || !capture.isCode() ? "" : capture.context().getCode();
         String learnerCode = capture == null || !capture.isJava() ? "" : code;

@@ -9,11 +9,17 @@ import java.util.List;
 /**
  * The source languages available in the running IDE. The plugin depends only on the platform, so it installs in
  * PyCharm; Java comes from the optional {@code com.intellij.java} dependency and is used only when its classes can
- * be loaded (IntelliJ IDEA). Python is recognised from the file itself and needs no Python plugin.
+ * be loaded (IntelliJ IDEA). Python, Go, C and C++ are recognised from the file itself and need no language plugin,
+ * so the same plugin works in PyCharm, GoLand and CLion.
  */
 public final class SourceLanguages {
     /** The {@code fileKind} / {@code code_language} label of Python captures. */
     public static final String PYTHON = "Python";
+    /** Labels of Go, C and C++ captures (GoLand, CLion, or any IDE: they are read as text). */
+    public static final String GO = "Go";
+    public static final String C = "C";
+    public static final String CPP = "C++";
+    private static final List<String> SOURCE_KINDS = List.of(PYTHON, GO, C, CPP);
 
     private static volatile List<SourceLanguage> available;
 
@@ -27,13 +33,16 @@ public final class SourceLanguages {
         return JavaProbe.AVAILABLE;
     }
 
-    /** Java (only in an IDE with the Java plugin) first, then Python. */
+    /** Java (only in an IDE with the Java plugin) first, then Python, Go, C and C++. */
     public static List<SourceLanguage> available() {
         List<SourceLanguage> languages = available;
         if (languages == null) {
-            List<SourceLanguage> list = new ArrayList<>(2);
+            List<SourceLanguage> list = new ArrayList<>(5);
             if (javaAvailable()) list.add(JavaSourceLanguage.INSTANCE);
             list.add(PythonSourceLanguage.INSTANCE);
+            list.add(CodeSourceLanguage.GO);
+            list.add(CodeSourceLanguage.C);
+            list.add(CodeSourceLanguage.CPP);
             languages = List.copyOf(list);
             available = languages;
         }
@@ -60,7 +69,12 @@ public final class SourceLanguages {
      * any other label is a configuration file kind.
      */
     public static boolean isSourceKind(@Nullable String fileKind) {
-        return fileKind != null && PYTHON.equalsIgnoreCase(fileKind.trim());
+        if (fileKind == null) return false;
+        String kind = fileKind.trim();
+        for (String source : SOURCE_KINDS) {
+            if (source.equalsIgnoreCase(kind)) return true;
+        }
+        return false;
     }
 
     private static final class JavaProbe {
