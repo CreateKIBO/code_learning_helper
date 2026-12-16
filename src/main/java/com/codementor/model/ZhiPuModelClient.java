@@ -14,6 +14,7 @@ import com.codementor.review.VerificationRequest;
 import com.codementor.review.VerificationResult;
 import com.codementor.settings.ApiKeyStore;
 import com.codementor.course.CourseTutor;
+import com.codementor.course.handout.HandoutPoints;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -39,6 +40,7 @@ public final class ZhiPuModelClient implements ReviewService {
     private static final Logger LOG = Logger.getInstance(ZhiPuModelClient.class);
     private static final Gson GSON = new Gson();
     private static final int DEFAULT_MAX_TOKENS = 2_400;
+    private static final int HANDOUT_POINTS_MAX_TOKENS = 1_200;
     /**
      * 评审 / 解释 / 下一步指导的输出上限。解释模式新增了逐段讲解和“为什么这样写”等字段，
      * 2,400 个 token 容易把 JSON 截断成无法解析的半截，因此单独放宽；其余操作不变。
@@ -149,7 +151,7 @@ public final class ZhiPuModelClient implements ReviewService {
                 new OperationMessages("", "跟课结果格式不正确：", "跟课请求失败：", "跟课请求失败，请重试。"),
                 apiKey -> {
 
-                    String body = buildRequestBody(config, CourseTutor.instructions(request.task()),
+                    String body = buildRequestBody(config, CourseTutor.instructions(request.task(), request.hasFileContext()),
                             request.data(), true, DEFAULT_MAX_TOKENS);
                     return sendAndParseWithRetry(transport, config, apiKey, body, requestId, "跟课辅导", stillAllowed,
                             content -> {
@@ -161,6 +163,53 @@ public final class ZhiPuModelClient implements ReviewService {
                             });
                 },
                 success, failure));
+    }
+
+    /**
+     * 「生成本集学习重点」: exactly one model call with the handout sections already shown in the preview. The reply
+     * is checked against those sections ({@link HandoutPoints#parse}); unlike other requests there is no automatic
+     * second attempt, because the preview promised a single call. Nothing is stored here.
+     */
+    public CancellableRequest summarizeHandoutPoints(
+            ModelRequestConfig config,
+            HandoutPoints.Input input,
+            String requestId,
+            BooleanSupplier stillAllowed,
+            Consumer<java.util.List<HandoutPoints.Point>> success,
+            Consumer<String> failure) {
+        return startWorker(() -> executeOperation(requestId, "学习重点",
+                new OperationMessages("", "", "学习重点生成失败：", "学习重点生成失败，没有保存，可以稍后重试。"),
+                apiKey -> {
+                    if (!stillAllowed.getAsBoolean()) {
+                        throw new ModelHttpTransport.ApiException("模型设置或发送授权已变化，没有保存，请重试。");
+                    }
+                    String body = buildRequestBody(config, HandoutPoints.instructions(), input.data(), true,
+                            HANDOUT_POINTS_MAX_TOKENS);
+                    String content;
+                    try {
+                        content = transport.send(config, apiKey, body);
+                    } catch (ModelHttpTransport.EmptyContentException empty) {
+                        throw new ModelHttpTransport.ApiException(empty.getMessage() + "，没有保存，可以稍后重试。");
+                    }
+                    if (!stillAllowed.getAsBoolean()) {
+                        throw new ModelHttpTransport.ApiException("模型设置或发送授权已变化，没有保存，请重试。");
+                    }
+                    try {
+                        return HandoutPoints.parse(input, content);
+                    } catch (IllegalArgumentException unverified) {
+                        // A fixed message without model text; the caller shows it as is.
+                        LOG.warn("[" + shortId(requestId) + "] 学习重点未通过讲义核对");
+                        throw new PointsRejected();
+                    }
+                },
+                success, failure));
+    }
+
+    /** The reply did not give 3–5 points that could be checked against the handout. */
+    private static final class PointsRejected extends JsonResponseParser.ParseException {
+        PointsRejected() {
+            super(HandoutPoints.UNVERIFIED);
+        }
     }
 
     private CancellableRequest startWorker(Runnable task) {

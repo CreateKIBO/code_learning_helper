@@ -1,6 +1,8 @@
 package com.codementor.ui;
 
 import com.codementor.course.CourseData.CourseView;
+import com.codementor.course.CourseData.LessonView;
+import com.codementor.course.CourseHandoutPoints;
 import com.codementor.course.CourseHandouts.DocView;
 import com.codementor.course.CourseHandouts.IndexView;
 import com.codementor.course.CourseLibraryCore;
@@ -17,6 +19,7 @@ import com.intellij.util.ui.JBUI;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.BorderFactory;
+import javax.swing.BoxLayout;
 import javax.swing.JButton;
 import javax.swing.JMenuItem;
 import javax.swing.JPanel;
@@ -54,22 +57,38 @@ final class HandoutListView extends JPanel {
     private final JButton refresh = new JButton("刷新");
     private final JButton rebind = new JButton("改归属");
     private final JButton remove = new JButton("移除");
+    private final HandoutPointsPanel points;
     private final CourseLibraryCore.Listener listener = new CourseLibraryCore.Listener() {
         @Override
         public void handoutsChanged(String courseId) {
-            if (!disposed && courseId.equals(courseId())) later(() -> load(false));
+            if (!disposed && courseId.equals(courseId())) later(() -> {
+                load(false);
+                loadPoints();
+            });
+        }
+
+        @Override
+        public void handoutPointsChanged(String courseId) {
+            if (!disposed && courseId.equals(courseId())) later(() -> loadPoints());
         }
     };
+    private String pointsKey = "";
 
     private @Nullable CourseView course;
     private CompletableFuture<IndexView> loading;
     private boolean disposed;
 
     HandoutListView(CourseLibraryCore library, HandoutFlow flow, Supplier<String> currentLessonId) {
+        this(library, flow, currentLessonId, () -> {});
+    }
+
+    /** {@code generatePoints} runs 「生成本集学习重点」 for the current lesson (authorisation and preview included). */
+    HandoutListView(CourseLibraryCore library, HandoutFlow flow, Supplier<String> currentLessonId, Runnable generatePoints) {
         super(new BorderLayout(0, JBUI.scale(4)));
         this.library = library;
         this.flow = flow;
         this.currentLessonId = currentLessonId;
+        this.points = new HandoutPointsPanel(generatePoints);
         JPanel top = new JPanel(new BorderLayout(JBUI.scale(6), 0));
         top.setBorder(BorderFactory.createCompoundBorder(
                 JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(4, 2)));
@@ -86,7 +105,11 @@ final class HandoutListView extends JPanel {
         buttons.add(rebind);
         buttons.add(remove);
         top.add(buttons, BorderLayout.SOUTH);
-        add(top, BorderLayout.NORTH);
+        JPanel north = new JPanel();
+        north.setLayout(new BoxLayout(north, BoxLayout.Y_AXIS));
+        north.add(top);
+        north.add(points);
+        add(north, BorderLayout.NORTH);
 
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(SimpleListCellRenderer.create("", doc -> "《" + doc.title() + "》 · "
@@ -149,6 +172,7 @@ final class HandoutListView extends JPanel {
         boolean sameCourse = view != null && course != null && view.id().equals(course.id());
         boolean namesChanged = !Objects.equals(view, course);
         course = view;
+        loadPoints();
         if (sameCourse) {
             // Lesson names may have changed; the list itself arrives through the listener.
             if (namesChanged) list.repaint();
@@ -158,6 +182,42 @@ final class HandoutListView extends JPanel {
         if (loading != null) loading.cancel(false);
         loading = null;
         load(true);
+    }
+
+    /** Shows the current lesson's learning points; reading them never calls a model. */
+    private void loadPoints() {
+        String lessonId = lessonInCourse();
+        if (course == null || lessonId == null) {
+            pointsKey = "";
+            points.showNothing(HandoutPointsPanel.NO_LESSON, false);
+            return;
+        }
+        String id = course.id();
+        LessonView lesson = course.lesson(lessonId);
+        String title = lesson == null ? null : lesson.title();
+        String key = id + "\u0000" + lessonId;
+        CourseHandoutPoints.View cached = library.handoutPoints().cachedView(id, lessonId);
+        if (cached != null) {
+            pointsKey = key;
+            points.show(cached, title);
+            return;
+        }
+        if (!key.equals(pointsKey)) points.showNothing("正在读取本集学习重点…", false);
+        pointsKey = key;
+        library.handoutPoints().view(id, lessonId).whenComplete((view, error) -> later(() -> {
+            if (!key.equals(pointsKey)) return;
+            if (error != null) points.showNothing("本集学习重点暂时读不出来，请查看 IDE 日志。", false);
+            else points.show(view, title);
+        }));
+    }
+
+    /** While another step of the tutor panel runs, generating is not offered. */
+    void setPointsBusy(boolean busy) {
+        points.setBusy(busy);
+    }
+
+    HandoutPointsPanel pointsPanelForTests() {
+        return points;
     }
 
     private void load(boolean courseChanged) {

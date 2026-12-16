@@ -37,6 +37,80 @@ class PlayerLogicTest {
         assertEquals(Outcome.OTHER_PART, tracker.accept(second, "playing", 50, VIDEO, 3, 5_000).outcome());
     }
 
+    /** Plays from {@code from} to {@code to} at {@code speed}, one sample per wall-clock second; returns any completion. */
+    private static PlaybackTracker.Completed play(PlaybackTracker tracker, long generation, double from, double to,
+                                                  double duration, double speed, long[] clock) {
+        PlaybackTracker.Completed completed = null;
+        for (double t = from; t <= to; t += speed) {
+            clock[0] += 1_000;
+            var result = tracker.accept(generation, "playing", t, duration, VIDEO, 1, clock[0]);
+            assertEquals(Outcome.ACCEPTED, result.outcome());
+            if (result.completed() != null) {
+                assertNull(completed, "completed once per play-through");
+                completed = result.completed();
+            }
+        }
+        return completed;
+    }
+
+    @Test
+    void playingThroughToTheEndCompletesTheLessonOnce() {
+        PlaybackTracker tracker = new PlaybackTracker();
+        long generation = tracker.begin(new PlaybackTracker.Target("c", "l", VIDEO, 1, Mode.RESUME, 0), 0);
+        long[] clock = {0};
+        assertNull(play(tracker, generation, 1, 580, 600, 1, clock), "not yet at the end");
+        var completed = play(tracker, generation, 581, 599, 600, 1, clock);
+        assertEquals(new PlaybackTracker.Completed("c", "l"), completed);
+        // Unmarked by hand while still at the end: the end alone, or a short replay of it, does not mark it again.
+        clock[0] += 1_000;
+        assertNull(tracker.accept(generation, "paused", 600, 600, VIDEO, 1, clock[0]).completed());
+        assertNull(play(tracker, generation, 540, 599, 600, 1, clock));
+        // A real play-through again (here at double speed) marks it again.
+        clock[0] += 1_000;
+        tracker.accept(generation, "paused", 2, 600, VIDEO, 1, clock[0]);
+        assertNotNull(play(tracker, generation, 2, 600, 600, 2, clock));
+    }
+
+    @Test
+    void openingSeekingOrJumpingToTheEndDoesNotComplete() {
+        PlaybackTracker tracker = new PlaybackTracker();
+        long generation = tracker.begin(new PlaybackTracker.Target("c", "l", VIDEO, 1, Mode.RESUME, 0), 0);
+        long[] clock = {0};
+        // Opened and paused at the start, then dragged to just before the end and left running out.
+        assertNull(tracker.accept(generation, "paused", 1, 1_800, VIDEO, 1, 1_000).completed());
+        clock[0] = 2_000;
+        assertNull(play(tracker, generation, 1_790, 1_800, 1_800, 1, clock));
+        // Watched a few minutes, then jumped to the end: most of the lesson was never played.
+        long second = tracker.begin(new PlaybackTracker.Target("c", "l", VIDEO, 1, Mode.RESUME, 0), clock[0]);
+        assertNull(play(tracker, second, 1, 300, 1_800, 1, clock));
+        assertNull(play(tracker, second, 1_785, 1_800, 1_800, 1, clock));
+        // Without the media length nothing is ever completed.
+        long third = tracker.begin(new PlaybackTracker.Target("c", "l", VIDEO, 1, Mode.RESUME, 0), clock[0]);
+        PlaybackTracker.Completed unknown = null;
+        for (int t = 1; t <= 120; t++) {
+            clock[0] += 1_000;
+            var result = tracker.accept(third, "playing", t, -1, VIDEO, 1, clock[0]);
+            if (result.completed() != null) unknown = result.completed();
+        }
+        assertNull(unknown);
+        // Evidence review plays clips; it never marks anything.
+        long evidence = tracker.begin(new PlaybackTracker.Target("c", "", VIDEO, 1, Mode.EVIDENCE, 0), clock[0]);
+        assertNull(play(tracker, evidence, 1, 120, 120, 1, clock));
+    }
+
+    @Test
+    void resumingFromTheSavedPointAndWatchingTheRestCompletes() {
+        PlaybackTracker tracker = new PlaybackTracker();
+        long generation = tracker.begin(new PlaybackTracker.Target("c", "l", VIDEO, 1, Mode.RESUME, 1_200), 0);
+        long[] clock = {0};
+        // The page starts at the beginning for a moment, then the player seeks to the resume point.
+        assertNull(play(tracker, generation, 1, 3, 1_800, 1, clock));
+        assertNotNull(play(tracker, generation, 1_200, 1_800, 1_800, 1, clock));
+        // A resume point just before the end is not enough on its own: at least a minute must be played.
+        long late = tracker.begin(new PlaybackTracker.Target("c", "l", VIDEO, 1, Mode.RESUME, 1_780), clock[0]);
+        assertNull(play(tracker, late, 1_780, 1_800, 1_800, 1, clock));
+    }
+
     @Test
     void positionIsPersistedEveryFifteenSecondsOnPauseAndOnSwitch() {
         PlaybackTracker tracker = new PlaybackTracker();
