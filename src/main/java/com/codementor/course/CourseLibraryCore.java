@@ -67,6 +67,9 @@ public final class CourseLibraryCore {
 
         /** The handouts of {@code courseId} were read, added, refreshed, rebound or removed. */
         default void handoutsChanged(String courseId) {}
+
+        /** Learning points of a lesson of {@code courseId} were generated and stored. */
+        default void handoutPointsChanged(String courseId) {}
     }
 
     /** A notes/material change accepted in memory; {@code durable} completes after the files are replaced. */
@@ -87,6 +90,7 @@ public final class CourseLibraryCore {
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final CompletableFuture<Void> loaded = new CompletableFuture<>();
     private final CourseHandouts handouts;
+    private final CourseHandoutPoints handoutPoints;
     private final Map<String, LessonContent> contents = new LinkedHashMap<>(32, 0.75f, true);
     private final Map<String, CompletableFuture<Snapshot>> loading = new HashMap<>();
     private final AtomicBoolean catalogNotifyScheduled = new AtomicBoolean();
@@ -117,10 +121,13 @@ public final class CourseLibraryCore {
         this.clock = clock;
         this.errors = errors;
         this.handouts = new CourseHandouts(this);
+        this.handoutPoints = new CourseHandoutPoints(this);
     }
 
     /** Course handouts: imported, sliced lecture material shared like the rest of the course. */
     public CourseHandouts handouts() { return handouts; }
+
+    public CourseHandoutPoints handoutPoints() { return handoutPoints; }
 
     // ------------------------------------------------------------------ hooks for CourseHandouts (same storage thread and lock)
 
@@ -175,6 +182,10 @@ public final class CourseLibraryCore {
 
     void fireHandouts(String courseId) {
         notifier.execute(() -> listeners.forEach(listener -> listener.handoutsChanged(courseId)));
+    }
+
+    void firePoints(String courseId) {
+        notifier.execute(() -> listeners.forEach(listener -> listener.handoutPointsChanged(courseId)));
     }
 
     public Path root() { return store.root(); }
@@ -478,6 +489,8 @@ public final class CourseLibraryCore {
             memoryUnsaved.remove(courseId);
             // Handout slices and their index also live in the course directory.
             handouts.forgetLocked(courseId);
+            // So do the learning points (handout-points.json).
+            handoutPoints.forgetLocked(courseId);
             removals++;
             writeCatalog();
             io.execute(() -> {

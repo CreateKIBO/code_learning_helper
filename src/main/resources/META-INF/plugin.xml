@@ -17,6 +17,7 @@
             <li><b>代码评审（Alt+M）与代码解释（Alt+Shift+M）</b>：选中代码或把光标放在方法内即可使用，支持逐段讲解、代码定位、追问、改后原地验证以及「下一步怎么写」。</li>
             <li><b>可选项目画像</b>：经授权后在本机扫描项目 Java 类与方法签名（不含方法体），讲解时自动结合项目自己的分层和写法，可随时查看或删除。</li>
             <li><b>跟课助手与独立浮动播放器</b>：支持 B 站视频/合集和本地视频文件夹，跨项目共享观看进度、笔记、字幕与问答；播放器支持纯净模式、置顶、可手动调节的失焦透明度与内置笔记栏。</li>
+            <li><b>也可装进 PyCharm</b>：跟课助手、浮动播放器和讲义在 PyCharm 中同样可用，跟课提问可附带 Python 选区或光标所在函数；代码导师、绑定练习和检查练习仍只支持 IntelliJ IDEA 中的 Java。</li>
             <li><b>跟课问答与讲义</b>：用聊天气泡回顾问答，按课程整理重复提问。支持导入 Markdown、TXT、DOCX、PPTX、文字版 PDF、粘贴内容和飞书公开文档，可按问题在本机检索相关章节和代码。</li>
             <li><b>双层学习者记忆</b>：代码导师和跟课助手共享卡点摘要，代码位置按项目保存在本机。可查看、标记掌握、删除卡点或关闭摘要附带。</li>
             <li><b>隐私可控</b>：仅在主动触发（或手动开启保存触发）时向你配置的模型地址发送脱敏后的代码上下文，首次发送前提供完整预览。</li>
@@ -26,9 +27,10 @@
     ]]></description>
 
     <!-- ============ 依赖的内置插件 ============ -->
-    <!-- Java PSI 能力（PsiMethod / PsiClass）来自 com.intellij.java -->
+    <!-- 主描述只依赖平台，PyCharm 等没有 Java 插件的 IDE 也能安装：跟课助手、播放器、讲义和 Python 附带都在这里。 -->
     <depends>com.intellij.modules.platform</depends>
-    <depends>com.intellij.java</depends>
+    <!-- Java PSI 能力（PsiMethod / PsiClass）来自 com.intellij.java：代码导师的动作和保存触发只在有 Java 插件时加载。 -->
+    <depends optional="true" config-file="codementor-java.xml">com.intellij.java</depends>
     <!-- JCEF 2026.2+ uses its own classloader. Earlier IDEA builds expose JCEF via the platform. -->
     <depends optional="true" config-file="codementor-jcef.xml">com.intellij.modules.jcef</depends>
 
@@ -55,35 +57,6 @@
 
     <!-- ============ 动作注册 ============ -->
     <actions>
-        <action id="CodeMentor.NextStep"
-                class="com.codementor.action.NextStepAction"
-                text="请导师指导下一步"
-                description="结合当前方法或选中代码，给出一个最小编码任务和自测标准">
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-        </action>
-        <action id="CodeMentor.ReviewCurrent"
-                class="com.codementor.action.ReviewAction"
-                text="请导师评审(_M)"
-                description="评审选中的代码或当前方法">
-            <!-- 快捷键 Alt+M（带下划线 Mnemonic） -->
-            <keyboard-shortcut keymap="$default" first-keystroke="alt M"/>
-            <!-- 右键编辑器菜单入口 -->
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-        </action>
-        <action id="CodeMentor.ExplainCurrent"
-                class="com.codementor.action.ExplainAction"
-                text="请导师解释(_E)"
-                description="解释选中的代码或当前方法">
-            <keyboard-shortcut keymap="$default" first-keystroke="alt shift M"/>
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-        </action>
-        <action id="CodeMentor.AskMentor"
-                class="com.codementor.action.AskAction"
-                text="带着问题问导师…"
-                description="针对选中的代码或当前方法向导师提一个具体问题">
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-        </action>
-
         <!-- 全局课程播放器。默认快捷键已核对 IDEA 241 默认键位与内置插件，均可在 Keymap 中修改。 -->
         <group id="CodeMentor.PlayerActions" text="CodeMentor 课程播放器" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>
@@ -121,8 +94,6 @@
     </actions>
 
     <applicationListeners>
-        <listener class="com.codementor.action.SaveReviewListener"
-                  topic="com.intellij.openapi.fileEditor.FileDocumentManagerListener"/>
         <listener class="com.codementor.player.PlayerLifecycleListener"
                   topic="com.intellij.ide.AppLifecycleListener"/>
     </applicationListeners>

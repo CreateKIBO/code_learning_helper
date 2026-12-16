@@ -30,6 +30,11 @@ interface CoursePlayerHost {
     interface Callbacks {
         void sample(long generation, String kind, double seconds, String video, int part);
 
+        /** A sample that also carries the media length in seconds ({@code -1} when the page does not know it). */
+        default void sample(long generation, String kind, double seconds, double duration, String video, int part) {
+            sample(generation, kind, seconds, video, part);
+        }
+
         void cleanState(long generation, String state);
 
         /** The local player page could not play its file: {@code missing}, {@code unreadable} or {@code unsupported}. */

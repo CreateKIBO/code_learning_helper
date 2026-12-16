@@ -10,6 +10,7 @@ import com.intellij.testFramework.LightPlatformTestCase;
 import com.intellij.testFramework.PlatformTestUtil;
 
 import javax.swing.JButton;
+import javax.swing.SwingUtilities;
 import javax.swing.JComboBox;
 import javax.swing.JTextArea;
 import java.awt.Component;
@@ -690,6 +691,114 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
             if (child instanceof Container container) found.addAll(all(container, type));
         }
         return found;
+    }
+
+    private static final String POINTS_HANDOUT = """
+            ## 循环的边界
+
+            用 for 循环按下标遍历数组，循环条件写 i < scores.length，不要写成小于等于，否则最后一次循环会越界。
+            循环变量从 0 开始，每次加一，直到等于数组长度时停止，这样每个元素都会被访问一次。
+
+            ## 循环里求和
+
+            先把 sum 设为 0，再在循环里把每个元素加到 sum 上，循环结束后 sum 就是全部元素的和。
+            如果要求平均值，再用 sum 除以数组长度，注意整数除法会舍去小数部分，需要时先转成 double。
+            """;
+
+    public void testLearningPointsAreAlwaysPreviewedAndCancellingStoresNothing() throws Exception {
+        var settings = com.codementor.settings.CodeMentorSettings.getInstance();
+        boolean previewEvery = settings.isPreviewEveryManualRequest();
+        var consent = com.codementor.settings.CodeMentorProjectConsent.getInstance(getProject());
+        var panel = new CourseToolWindowPanel(getProject());
+        List<String> notices = new java.util.ArrayList<>();
+        List<String> previews = new java.util.ArrayList<>();
+        panel.setPointsPreviewConfirmerForTests((config, input, first) -> {
+            notices.add(CourseToolWindowPanel.pointsPreviewNotice(config, input));
+            previews.add(CourseToolWindowPanel.pointsPreviewText(input));
+            return false;
+        });
+        try {
+            settle();
+            String lessonId = library.course(courseId).lessons().get(1).id();
+            assertNotNull("the three-segment switch is unchanged", named(panel, "讲义资料"));
+            assertNotNull(named(panel, "提问记忆"));
+            assertNotNull(named(panel, "我的卡点"));
+            assertTrue(((javax.swing.JToggleButton) named(panel, "讲义资料")).isSelected());
+            assertNotNull(named(panel, "这门课的讲义资料"));
+            assertNotNull(named(panel, "本集学习重点"));
+            JButton generate = (JButton) named(panel, "生成本集学习重点");
+            assertNotNull(generate);
+            assertFalse("no handouts, nothing to generate from", generate.isEnabled());
+            assertEquals(com.codementor.course.CourseHandoutPoints.State.NO_HANDOUTS,
+                    library.handoutPoints().view(courseId, lessonId).get(10, TimeUnit.SECONDS).state());
+
+            library.handouts().add(courseId, com.codementor.course.handout.HandoutImporter.paste("循环讲义", POINTS_HANDOUT),
+                    com.codementor.course.handout.HandoutModels.Binding.course()).get(10, TimeUnit.SECONDS);
+            awaitTrue(generate::isEnabled);
+            assertEquals("生成本集学习重点", generate.getText());
+
+            // Even with 「每次手动请求都预览」 off and the address already allowed, the preview always comes first.
+            settings.setPreviewEveryManualRequest(false);
+            consent.grant(com.codementor.model.ModelRequestConfig.capture(settings));
+            generate.doClick();
+            awaitTrue(() -> !notices.isEmpty() && panel.statusTextForTests().equals(CourseToolWindowPanel.POINTS_CANCELLED));
+            assertEquals(1, notices.size());
+            assertTrue(notices.get(0), notices.get(0).contains("调用一次模型") && notices.get(0).contains("计费"));
+            assertTrue(notices.get(0), java.util.regex.Pattern.compile("共 \\d+ 节中的 \\d+ 节").matcher(notices.get(0)).find());
+            assertTrue("the full content to be sent is shown", previews.get(0).contains("循环变量从 0 开始，每次加一"));
+            assertTrue(previews.get(0).contains("【固定指令】"));
+            assertEquals("cancelled: nothing stored", com.codementor.course.CourseHandoutPoints.State.NONE,
+                    library.handoutPoints().view(courseId, lessonId).get(10, TimeUnit.SECONDS).state());
+            assertTrue("idle again", generate.isEnabled());
+        } finally {
+            settings.setPreviewEveryManualRequest(previewEvery);
+            consent.revoke();
+            panel.dispose();
+        }
+    }
+
+    public void testOutdatedPointsStayGreyedUnderANotice() throws Exception {
+        var doc = library.handouts().add(courseId, com.codementor.course.handout.HandoutImporter.paste("循环讲义", POINTS_HANDOUT),
+                com.codementor.course.handout.HandoutModels.Binding.course()).get(10, TimeUnit.SECONDS);
+        String lessonId = library.course(courseId).lessons().get(1).id();
+        var input = library.handoutPoints().prepare(courseId, lessonId, "", Runnable::run, () -> false).get(10, TimeUnit.SECONDS);
+        assertTrue(input.problem(), input.sendable());
+        var section = input.sections().get(0);
+        List<com.codementor.course.handout.HandoutPoints.Point> points = List.of(
+                new com.codementor.course.handout.HandoutPoints.Point("循环条件写小于数组长度", section.docKey(), section.sectionId(),
+                        section.source(), "循环条件写 i < scores.length", ""),
+                new com.codementor.course.handout.HandoutPoints.Point("循环变量从 0 开始", section.docKey(), section.sectionId(),
+                        section.source(), "循环变量从 0 开始", ""),
+                new com.codementor.course.handout.HandoutPoints.Point("每个元素访问一次", section.docKey(), section.sectionId(),
+                        section.source(), "每个元素都会被访问一次", ""));
+        library.handoutPoints().save(courseId, input, points).get(10, TimeUnit.SECONDS);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            HandoutPointsPanel view = (HandoutPointsPanel) SwingUtilities.getAncestorOfClass(HandoutPointsPanel.class,
+                    named(panel, "生成本集学习重点"));
+            awaitTrue(() -> view.stateForTests() == com.codementor.course.CourseHandoutPoints.State.READY);
+            assertEquals(3, view.pointCountForTests());
+            assertEquals("重新生成本集学习重点", view.generateButtonForTests().getText());
+
+            library.handouts().replace(courseId, doc.docKey(), com.codementor.course.handout.HandoutImporter.paste("循环讲义",
+                    POINTS_HANDOUT + "\n补充：越界会抛出异常。\n")).get(10, TimeUnit.SECONDS);
+            awaitTrue(() -> view.stateForTests() == com.codementor.course.CourseHandoutPoints.State.STALE);
+            assertEquals("讲义已变化，学习重点待更新。", view.noticeForTests());
+            assertEquals("old points stay visible", 3, view.pointCountForTests());
+            assertEquals("重新生成本集学习重点", view.generateButtonForTests().getText());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    private void awaitTrue(java.util.function.BooleanSupplier condition) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!condition.getAsBoolean()) {
+            assertTrue("timed out", System.nanoTime() < deadline);
+            settle();
+            Thread.sleep(20);
+        }
     }
 
     private void settle() throws Exception {
