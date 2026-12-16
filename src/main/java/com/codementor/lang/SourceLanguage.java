@@ -9,8 +9,8 @@ import org.jetbrains.annotations.Nullable;
 
 /**
  * Source code a follow-along question can carry from the editor: recognise the file, then take the selection or
- * the function around the caret. Java and Python implement it in phase 1; Go or C/C++ would be further
- * implementations registered in {@link SourceLanguages}, none of which exists yet.
+ * the function around the caret. Java ({@link JavaSourceLanguage}), Python ({@link PythonSourceLanguage}) and Go, C and
+ * C++ ({@link CodeSourceLanguage}) implement it and are registered in {@link SourceLanguages}.
  *
  * <p>Implementations are called inside a read action. Practice binding and assessment are not part of this
  * interface: they stay Java-only ({@link JavaSourceLanguage}).
@@ -18,7 +18,7 @@ import org.jetbrains.annotations.Nullable;
 public interface SourceLanguage {
     /**
      * The {@code fileKind} of the captures: empty for Java, whose context is sent as {@code java_context} exactly as
-     * before, otherwise a label such as {@link SourceLanguages#PYTHON}.
+     * before, otherwise a label such as {@link SourceLanguages#PYTHON} or {@link SourceLanguages#CPP}.
      */
     String kind();
 

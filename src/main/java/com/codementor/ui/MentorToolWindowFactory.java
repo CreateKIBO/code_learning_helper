@@ -19,7 +19,7 @@ import org.jetbrains.annotations.NotNull;
  * <p>实现 {@link DumbAware}：即使在"建立索引中"（Dumb Mode）也能打开侧栏，
  * 工厂本身不依赖索引就绪；具体 PSI 读取由后台 ReadAction 完成。
  *
- * <p>「代码导师」页依赖 Java PSI，只在有 Java 插件的 IDE（IntelliJ IDEA）创建；PyCharm 等只有「跟课助手」页。
+ * <p>「代码导师」页依赖 Java PSI，只在有 Java 插件的 IDE（IntelliJ IDEA）创建；PyCharm、GoLand、CLion 等只有「跟课助手」页。
  */
 public class MentorToolWindowFactory implements ToolWindowFactory, DumbAware {
 

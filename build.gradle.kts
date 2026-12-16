@@ -38,7 +38,8 @@ dependencies {
         intellijIdeaCommunity(property("platformVersion") as String)
 
         // 编译和测试时使用 Java 插件（PsiMethod / PsiClass 等 Java PSI）。运行时它在 plugin.xml 中是可选依赖：
-        // IntelliJ IDEA 加载代码导师，PyCharm 只加载跟课助手。可用 -PverificationIde=PC:<版本> 校验 PyCharm。
+        // IntelliJ IDEA 加载代码导师，PyCharm、GoLand、CLion 只加载跟课助手。
+        // 可用 -PverificationIde=PC:<版本>、GO:<版本>、CL:<版本> 分别校验 PyCharm、GoLand、CLion。
         bundledPlugin("com.intellij.java")
 
         // IntelliJ Platform 测试框架

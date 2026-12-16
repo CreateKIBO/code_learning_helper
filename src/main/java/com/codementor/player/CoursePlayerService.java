@@ -704,7 +704,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         if (!decision.allowed()) return new SelectionNote(null, decision.reason());
 
         String label = file.getName();
-        // Java in IntelliJ IDEA, Python anywhere; other files get a fence without a language, as before.
+        // Java in IntelliJ IDEA, Python, Go, C and C++ anywhere; other files get a fence without a language, as before.
         SourceLanguage source = SourceLanguages.of(file);
         String function = source == null ? null
                 : source.functionAt(file, editor.getDocument(), editor.getSelectionModel().getSelectionStart());
