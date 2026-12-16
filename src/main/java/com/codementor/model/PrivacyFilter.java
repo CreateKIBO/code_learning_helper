@@ -380,6 +380,13 @@ public final class PrivacyFilter {
         return result.toString();
     }
 
+    /** 取值后面紧跟 {@code (} 时是函数调用，例如 {@code apiKey := os.Getenv("KEY")}，不是字面量，不遮盖。 */
+    private static boolean followedByCall(String input, int end) {
+        int i = end;
+        while (i < input.length() && (input.charAt(i) == ' ' || input.charAt(i) == '\t')) i++;
+        return i < input.length() && input.charAt(i) == '(';
+    }
+
     private static String stripCarriageReturn(String line) {
         return line.endsWith("\r") ? line.substring(0, line.length() - 1) : line;
     }
@@ -434,7 +441,8 @@ public final class PrivacyFilter {
         StringBuffer result = new StringBuffer(input.length());
         while (matcher.find()) {
             String value = matcher.group(3);
-            if (!isSensitiveKey(matcher.group(2)) || !looksLikeLiteralSecret(value)) {
+            if (!isSensitiveKey(matcher.group(2)) || !looksLikeLiteralSecret(value)
+                    || followedByCall(input, matcher.end())) {
                 matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group()));
                 continue;
             }
