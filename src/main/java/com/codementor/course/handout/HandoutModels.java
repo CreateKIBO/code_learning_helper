@@ -82,7 +82,10 @@ public final class HandoutModels {
         public int chars;
         public long importedAt;
         public long refreshedAt;
-        /** Reserved for on-demand learning points (deferred, not produced in P1). */
+        /**
+         * Reserved in P1 and never written. Learning points are made per lesson, not per document, and are kept
+         * in {@code <courseKey>/handout-points.json} instead; the field stays so older indexes read unchanged.
+         */
         public String pointsHash = "";
 
         void normalize() {

@@ -25,6 +25,7 @@ import com.codementor.course.ProjectCourseState;
 import com.codementor.course.ProjectCourseState.ExerciseView;
 import com.codementor.course.SharedCourseLibrary;
 import com.codementor.course.handout.HandoutExcerpt;
+import com.codementor.course.handout.HandoutPoints;
 import com.codementor.model.ModelRequestConfig;
 import com.codementor.model.PrivacyFilter;
 import com.codementor.player.CoursePlayerService;
@@ -134,6 +135,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     /** Chat-style Q&A: learner bubbles on the right, tutor answers on the left, 「导师划线」 while waiting. */
     private final ChatTranscriptPanel conversation = new ChatTranscriptPanel();
     private final CourseMemoryTab memoryTab;
+    private final HandoutListView handoutList;
     private final HandoutFlow handoutFlow;
     private final JBTextArea assessment = readOnlyText();
     private final JBTextArea subtitlesView = readOnlyText();
@@ -144,7 +146,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
     private final UndoManager notesUndo = new UndoManager();
     private final Timer notesAutosave = new Timer(800, event -> saveNotes());
     private final JBTextArea question = new JBTextArea(3, 20);
-    private final JBCheckBox attachCode = new JBCheckBox("附带当前 Java 选区或方法", true);
+    private final JBCheckBox attachCode = new JBCheckBox("附带当前选区或方法（含配置文件）", true);
     /** Off: requests carry no handouts at all (no {@code handouts} field). Remembered across sessions. */
     private final JBCheckBox attachHandouts = new JBCheckBox("附带相关讲义",
             PropertiesComponent.getInstance().getBoolean(ATTACH_HANDOUTS_KEY, true));
@@ -207,7 +209,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         this.project = project;
         library = SharedCourseLibrary.getInstance();
         handoutFlow = new HandoutFlow(project, library, this::setStatus, () -> disposed);
-        memoryTab = new CourseMemoryTab(new HandoutListView(library, handoutFlow, () -> lessonId),
+        handoutList = new HandoutListView(library, handoutFlow, () -> lessonId, this::generateHandoutPoints);
+        memoryTab = new CourseMemoryTab(handoutList,
                 new CourseMemoryPanel(library), new LearnerMemoryView(project, this::openLearnerLesson));
         exercises = ProjectCourseState.getInstance(project);
         player = CoursePlayerService.getInstance();
@@ -330,6 +333,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         composer.add(new RoundedInputPanel(question), BorderLayout.NORTH);
         JPanel questionActions = new JPanel(new BorderLayout(JBUI.scale(4), 0));
         attachCode.setFont(JBUI.Fonts.smallFont());
+        attachCode.setToolTipText("<html>Java 文件：选区，没有选区时附带光标所在方法。<br>"
+                + "XML、YAML、properties、Gradle、TOML、JSON 配置文件：选区（最多 "
+                + com.codementor.course.ConfigFileContext.MAX_SELECTION_CHARS + " 字），没有选区时附带光标附近一段（最多 "
+                + com.codementor.course.ConfigFileContext.MAX_NEARBY_CHARS + " 字）。<br>"
+                + "发送前会脱敏，并遵守文件排除规则；开启预览时可以看到全部内容。</html>");
         attachHandouts.setFont(JBUI.Fonts.smallFont());
         attachHandouts.setToolTipText("按问题从这门课的讲义中找出相关章节一起发送，发送预览里可以看到全部内容");
         attachHandouts.addActionListener(event ->
@@ -395,6 +403,13 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         var pasteHandout = menu.add("粘贴本集讲义…");
         pasteHandout.setEnabled(canImport);
         pasteHandout.addActionListener(event -> handoutFlow.paste(course, lessonId));
+        var pointsItem = menu.add(HandoutPointsPanel.GENERATE + "…");
+        pointsItem.setEnabled(lesson != null && course != null && operation == null && lesson.hasHandouts());
+        pointsItem.addActionListener(event -> {
+            memoryTab.showHandouts();
+            details.setSelectedComponent(memoryTab);
+            generateHandoutPoints();
+        });
         var linkHandout = menu.add("从飞书公开链接导入本集讲义…");
         linkHandout.setEnabled(canImport);
         linkHandout.addActionListener(event -> handoutFlow.importLink(course, lessonId));
@@ -637,6 +652,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         seek.setEnabled(available && !evidenceClips(exercise.assessment()).isEmpty());
         cancel.setEnabled(!idle);
         cancel.setVisible(!idle);
+        if (handoutList != null) handoutList.setPointsBusy(!idle || handoutFlow.isBusy());
     }
 
     private void onCatalogChanged() {
@@ -1409,7 +1425,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             sendTutor(task, capture, input, id, lessonKey, null, null, LearnerMemorySelector.Injection.EMPTY);
             return;
         }
-        String code = capture == null ? "" : capture.context().getCode();
+        // Handout recall and learner memory are steered by Java code only; a configuration file piece is left out.
+        String code = capture == null || !capture.isJava() ? "" : capture.context().getCode();
         String query = switch (task) {
             case QUESTION -> input;
             case ASSESSMENT -> target == null ? "" : target.title();
@@ -1462,10 +1479,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         ModelRequestConfig config = ModelTaskGuards.captureConfig(this::setStatus);
         if (config == null) return;
         ReviewContext context = capture == null ? null : capture.context();
+        String fileKind = capture == null ? "" : capture.fileKind();
         ExerciseView exercise = exercises.exercise(id, lessonKey);
         CourseTutor.Request request = CourseTutor.request(task, new CourseTutor.Material(target.title(), material.notes(),
                 material.subtitles(), material.conversation(), exercise.selfTest(), memory, handouts,
-                attachLearnerMemory.isSelected() ? learnerMemory : null), context, input);
+                attachLearnerMemory.isSelected() ? learnerMemory : null), context, fileKind, input);
         String materialHash = target.materialHash();
         // Consent is per project: authorisation granted in another project does not cover this one.
         CodeMentorProjectConsent consent = CodeMentorProjectConsent.getInstance(project);
@@ -1524,7 +1542,8 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
                 library.appendExchange(id, lessonKey, PrivacyFilter.mask(input), reply.text(), "项目 " + project.getName());
                 recordLearner(LearnerMemoryBridge.questionSignal("question:" + UUID.randomUUID(),
                         courseSession(id, lessonKey), id, lessonKey, input, reply, timesAsked,
-                        capture == null ? null : capture.context()));
+                        // Learner-memory anchors point at Java code; a configuration file piece records none.
+                        capture == null || !capture.isJava() ? null : capture.context()));
                 if (current) {
                     question.setText("");
                     details.setSelectedIndex(0);
@@ -1588,7 +1607,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         player.rememberEditor(project, editor);
         ContextTarget target = ContextTarget.capture(editor, null);
         long stamp = target.document().getModificationStamp();
-        readCode(() -> {
+        readCode(methodOnly ? "正在定位 Java 代码…" : "正在读取编辑器内容…", () -> {
             if (target.document().getModificationStamp() != stamp) throw new IllegalArgumentException("代码已修改，请重试。");
             return CoursePracticeTarget.fromEditor(project, target, methodOnly);
         }, success);
@@ -1598,11 +1617,11 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         ExerciseView exercise = exercises.exercise(id, lessonKey);
         String path = exercise.practicePath();
         String target = exercise.practiceTarget();
-        readCode(() -> CoursePracticeTarget.resolve(project, path, target), success);
+        readCode("正在定位 Java 代码…", () -> CoursePracticeTarget.resolve(project, path, target), success);
     }
 
-    private void readCode(Callable<Capture> action, Consumer<Capture> success) {
-        String id = begin("正在定位 Java 代码…");
+    private void readCode(String message, Callable<Capture> action, Consumer<Capture> success) {
+        String id = begin(message);
         var promise = ReadAction.nonBlocking(action).withDocumentsCommitted(project).inSmartMode(project)
                 .expireWith(this)
                 .finishOnUiThread(ModalityState.NON_MODAL, captured -> complete(id, () -> {
@@ -1723,6 +1742,125 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
 
     void setPreviewConfirmerForTests(PreviewConfirmer confirmer) {
         previewConfirmer = confirmer;
+    }
+
+    // ------------------------------------------------------------------ 本集学习重点
+
+    static final String POINTS_CANCELLED = "已取消，没有调用模型，也没有保存学习重点。";
+
+    /** Always shown before learning points are generated, whatever the 「每次手动请求都预览」 setting says. */
+    interface PointsPreviewConfirmer {
+        boolean confirm(ModelRequestConfig config, HandoutPoints.Input input, boolean first);
+    }
+
+    private PointsPreviewConfirmer pointsPreviewConfirmer = this::previewPoints;
+
+    void setPointsPreviewConfirmerForTests(PointsPreviewConfirmer confirmer) {
+        pointsPreviewConfirmer = confirmer;
+    }
+
+    /**
+     * 「生成本集学习重点」: picks the lesson's handout sections off the UI thread (the notes only help pick, and
+     * are not sent), then previews, then makes one model call and stores the checked points. Cancelling at any
+     * step leaves the cache untouched.
+     */
+    void generateHandoutPoints() {
+        if (disposed || operation != null || course == null || lesson == null || handoutFlow.isBusy()) return;
+        if (!lesson.hasHandouts()) {
+            setStatus(HandoutPoints.NO_HANDOUTS);
+            return;
+        }
+        String id = courseId;
+        String lessonKey = lessonId;
+        String operationId = begin("正在挑选本集讲义…");
+        java.util.concurrent.atomic.AtomicBoolean stopped = new java.util.concurrent.atomic.AtomicBoolean();
+        pending = new com.codementor.review.CancellableRequest() {
+            @Override
+            public void cancel() {
+                stopped.set(true);
+            }
+
+            @Override
+            public boolean isCancelled() {
+                return stopped.get();
+            }
+        };
+        library.content(id, lessonKey)
+                .thenCompose(snapshot -> library.handoutPoints().prepare(id, lessonKey,
+                        snapshot == null ? "" : snapshot.notes(), AppExecutorUtil.getAppExecutorService(), stopped::get))
+                .whenComplete((input, error) -> later(() -> complete(operationId, () -> {
+                    if (error != null) {
+                        Throwable cause = error instanceof java.util.concurrent.CompletionException && error.getCause() != null
+                                ? error.getCause() : error;
+                        setStatus(cause instanceof com.codementor.course.handout.HandoutException
+                                || cause instanceof IllegalStateException || cause instanceof IllegalArgumentException
+                                ? cause.getMessage() : "本集讲义读取失败，请查看 IDE 日志。");
+                        return;
+                    }
+                    if (!input.sendable()) {
+                        setStatus(input.problem());
+                        return;
+                    }
+                    sendHandoutPoints(id, input);
+                })));
+    }
+
+    private void sendHandoutPoints(String id, HandoutPoints.Input input) {
+        ModelRequestConfig config = ModelTaskGuards.captureConfig(this::setStatus);
+        if (config == null) return;
+        CodeMentorSettings settings = CodeMentorSettings.getInstance();
+        if (!settings.isReviewEnabled()) {
+            setStatus("请先在 CodeMentor 设置中启用代码导师功能。");
+            return;
+        }
+        CodeMentorProjectConsent consent = CodeMentorProjectConsent.getInstance(project);
+        boolean first = !consent.hasConsentFor(config);
+        if (!pointsPreviewConfirmer.confirm(config, input, first)) {
+            setStatus(POINTS_CANCELLED);
+            return;
+        }
+        if (first) consent.grant(config);
+        OutboundRequestGuard guard = OutboundRequestGuard.getInstance(project);
+        var decision = guard.evaluate(config, null);
+        if (!decision.allowed()) {
+            setStatus(decision.reason());
+            return;
+        }
+        String operationId = begin("正在生成本集学习重点…");
+        pending = CodeMentorService.getInstance().getCourseModelClient().summarizeHandoutPoints(
+                config, input, operationId,
+                () -> !disposed && guard.evaluate(config, null).allowed(),
+                points -> later(() -> complete(operationId, () -> library.handoutPoints().save(id, input, points)
+                        .whenComplete((view, error) -> later(() -> setStatus(error == null
+                                ? "已生成本集学习重点（" + points.size() + " 条）。"
+                                : error instanceof IllegalStateException || error instanceof IllegalArgumentException
+                                ? error.getMessage() : "学习重点保存失败，请查看 IDE 日志。"))))),
+                error -> later(() -> complete(operationId, () -> setStatus(error))));
+    }
+
+    static String pointsPreviewNotice(ModelRequestConfig config, HandoutPoints.Input input) {
+        return "这会调用一次模型，由你的模型服务计费。将把本集讲义共 " + input.totalSections() + " 节中的 "
+                + input.sections().size() + " 节（约 " + input.chars() + " 字，上限 " + HandoutPoints.MAX_SEND_CHARS
+                + " 字）发送到 " + config.endpoint() + "，用于生成本集 3~5 条学习重点。"
+                + (input.sections().size() < input.totalSections()
+                ? "只发送了其中 " + input.sections().size() + " 节。" : "");
+    }
+
+    static String pointsPreviewText(HandoutPoints.Input input) {
+        return "【发送的讲义内容】\n" + PRETTY_GSON.toJson(com.google.gson.JsonParser.parseString(input.data()))
+                + "\n\n【固定指令】\n" + HandoutPoints.instructions();
+    }
+
+    private boolean previewPoints(ModelRequestConfig config, HandoutPoints.Input input, boolean first) {
+        JBTextArea text = readOnlyText();
+        text.setText(pointsPreviewText(input));
+        JPanel body = new JPanel(new BorderLayout(0, 6));
+        JBLabel notice = new JBLabel("<html>" + com.intellij.openapi.util.text.StringUtil.escapeXmlEntities(
+                pointsPreviewNotice(config, input)) + "</html>");
+        body.add(notice, BorderLayout.NORTH);
+        body.add(new JBScrollPane(text), BorderLayout.CENTER);
+        body.setPreferredSize(JBUI.size(680, 460));
+        return showDialog("学习重点发送预览", first ? "发送并记住此地址" : "发送并生成", body);
     }
 
     private boolean preview(ModelRequestConfig config, String data, boolean first) {

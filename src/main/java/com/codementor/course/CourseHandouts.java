@@ -125,6 +125,25 @@ public final class CourseHandouts {
         });
     }
 
+    /** Every handout of the course with its sections, read on the storage thread (for learning points). */
+    public CompletableFuture<List<HandoutRecall.Source>> sources(String courseId) {
+        return onStorage(() -> {
+            Index index = loadIndex(courseId);
+            List<DocEntry> entries;
+            synchronized (core.lock()) {
+                entries = new ArrayList<>(index.docs);
+            }
+            List<HandoutRecall.Source> sources = new ArrayList<>();
+            for (DocEntry entry : entries) {
+                Document document = loadDocument(courseId, entry.docKey);
+                if (document == null) continue;
+                sources.add(new HandoutRecall.Source(entry.docKey, entry.title, entry.binding.copy(),
+                        List.copyOf(document.sections)));
+            }
+            return List.copyOf(sources);
+        });
+    }
+
     /** The stored sections of one handout (for comparing a refresh with what is stored). */
     public CompletableFuture<List<HandoutModels.Section>> sections(String courseId, String docKey) {
         return onStorage(() -> {

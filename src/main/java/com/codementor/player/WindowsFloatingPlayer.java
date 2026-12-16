@@ -768,9 +768,12 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         if (Double.isNaN(seconds) || seconds < 0 || seconds > PlaybackTracker.MAX_MEDIA_SECONDS) return;
         if (!video.isEmpty() && !PlayerNavigationPolicy.isVideo(video)) return;
         int part = (int) Math.max(0, Math.min(9_999, partNumber.doubleValue()));
+        double duration = arguments[3] instanceof Number length ? length.doubleValue() : -1;
+        if (Double.isNaN(duration) || Double.isInfinite(duration) || duration > PlaybackTracker.MAX_MEDIA_SECONDS) duration = -1;
+        double mediaDuration = duration;
         if (seconds >= 1) lastSampleSeconds = (int) seconds;
         updatePlayPauseLabel("playing".equals(kind));
-        edt(() -> callbacks.sample(sampleGeneration, kind, seconds, video, part));
+        edt(() -> callbacks.sample(sampleGeneration, kind, seconds, mediaDuration, video, part));
     }
 
     private void updatePlayPauseLabel(boolean playing) {
