@@ -174,7 +174,8 @@ public final class PsiContextExtractor {
                 technologyTags,
                 diagnostics,
                 projectFile.insideProject())
-                .withTargetIdentity(targetIdentity);
+                .withTargetIdentity(targetIdentity)
+                .withSourceLanguage("");
     }
 
     public static String methodIdentity(PsiClass containingClass, PsiMethod method) {

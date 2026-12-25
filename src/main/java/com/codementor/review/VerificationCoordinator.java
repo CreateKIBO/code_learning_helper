@@ -2,7 +2,7 @@ package com.codementor.review;
 
 import com.codementor.CodeMentorService;
 import com.codementor.context.ContextTarget;
-import com.codementor.context.PsiContextExtractor;
+import com.codementor.context.MentorContextExtractor;
 import com.codementor.course.ProjectCourseState;
 import com.codementor.history.LearningHistoryService;
 import com.codementor.learning.memory.LearnerMemoryBridge;
@@ -117,7 +117,7 @@ public final class VerificationCoordinator implements Disposable {
         Future<?> collection = ReadAction.<ReviewContext>nonBlocking(
                         () -> {
                             try {
-                                return PsiContextExtractor.extract(project, target, psiFile);
+                                return MentorContextExtractor.extract(project, target, psiFile);
                             } catch (ProcessCanceledException e) {
                                 throw e;
                             } catch (RuntimeException | Error e) {
