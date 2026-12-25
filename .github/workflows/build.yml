@@ -52,10 +52,12 @@ jobs:
 
   compatibility:
     name: Plugin Verifier (${{ matrix.ide }})
+    needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 40
     strategy:
       fail-fast: false
+      max-parallel: 3
       matrix:
         ide:
           - "IC:2023.1"
@@ -80,10 +82,38 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
       - name: Verify plugin compatibility
+        shell: bash
         env:
           TARGET_IDE: ${{ matrix.ide }}
-        run: bash ./gradlew verifyPlugin "-PverificationIde=$TARGET_IDE"
+        run: |
+          set -o pipefail
+          attempt=1
+          max_attempts=3
+          while true; do
+            log_file="$(mktemp)"
+            if bash ./gradlew verifyPlugin "-PverificationIde=$TARGET_IDE" 2>&1 | tee "$log_file"; then
+              rm -f "$log_file"
+              break
+            fi
+            status=$?
+            if [ "$attempt" -ge "$max_attempts" ]; then
+              rm -f "$log_file"
+              exit "$status"
+            fi
+            if grep -Eqi "Received status code 429|Too Many Requests|Could not (GET|HEAD|download|get resource)|Connection reset|Read timed out|Temporary failure" "$log_file"; then
+              wait_secs=$((attempt * 20))
+              echo "::warning::Transient download error during Plugin Verifier ($TARGET_IDE); retrying in ${wait_secs}s (attempt $((attempt + 1))/$max_attempts)..."
+              rm -f "$log_file"
+              sleep "$wait_secs"
+              attempt=$((attempt + 1))
+            else
+              rm -f "$log_file"
+              exit "$status"
+            fi
+          done
       - name: Upload verification report
         if: always()
         uses: actions/upload-artifact@v4
