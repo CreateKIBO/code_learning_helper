@@ -113,6 +113,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     private final JMenuItem previewItem = new JMenuItem("查看发送预览");
     private final JMenuItem summaryItem = new JMenuItem("查看学习统计");
     private final JMenuItem exportItem = new JMenuItem("导出复习清单…");
+    private final JMenuItem exportMaterialsItem = new JMenuItem("导出学习资料…");
     private final JMenuItem privacyItem = new JMenuItem("隐私与数据…");
     private final JMenuItem knowledgeItem = new JMenuItem("项目画像…");
     private final JMenuItem learnerMemoryItem = new JMenuItem("学习记忆…");
@@ -176,6 +177,8 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 ? REVIEW_ACTION_ID : EXPLAIN_ACTION_ID));
         exportItem.setToolTipText("把本机学习记录导出成 Markdown 复习清单");
         exportItem.addActionListener(e -> exportLearningHistory());
+        exportMaterialsItem.setToolTipText("把学习记忆、课程笔记和薄弱点导出为 JSON 或 Markdown，仅保存在本机");
+        exportMaterialsItem.addActionListener(e -> StructuredExportUi.start(project, ""));
         exerciseButton.setToolTipText("优先针对常错知识点出题，没有历史薄弱点时练当前建议");
         exerciseButton.addActionListener(e ->
                 ExerciseCoordinator.getInstance(project).generate());
@@ -963,6 +966,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         menu.add(previewItem);
         menu.add(summaryItem);
         menu.add(exportItem);
+        menu.add(exportMaterialsItem);
         menu.addSeparator();
         menu.add(privacyItem);
         menu.add(settingsItem);

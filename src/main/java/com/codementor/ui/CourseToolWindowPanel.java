@@ -930,6 +930,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             memoryTab.showHandouts();
             details.setSelectedComponent(memoryTab);
         });
+        menu.add("导出学习资料…").addActionListener(event -> StructuredExportUi.start(project, courseId));
         menu.addSeparator();
         var remove = menu.add("移除课程…");
         remove.setEnabled(course != null);

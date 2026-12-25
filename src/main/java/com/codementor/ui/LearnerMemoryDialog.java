@@ -62,10 +62,14 @@ final class LearnerMemoryDialog extends DialogWrapper {
             close(OK_EXIT_CODE);
             MentorToolWindowFactory.showLearnerMemory(project);
         });
+        JButton export = new JButton("导出学习资料…");
+        export.setToolTipText("把学习记忆、课程笔记和薄弱点导出到本机，不联网");
+        export.addActionListener(event -> StructuredExportUi.start(project, ""));
         controls.add(view);
+        controls.add(export);
         controls.add(clear);
         panel.add(controls, BorderLayout.SOUTH);
-        panel.setPreferredSize(JBUI.size(520, 240));
+        panel.setPreferredSize(JBUI.size(560, 260));
         return panel;
     }
 

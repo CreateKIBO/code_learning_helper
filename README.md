@@ -160,7 +160,7 @@ CodeMentor 不包含账号系统、遥测埋点或代码中转服务器，所有
 | 项目画像 | `<IDEA system>/codementor/project-profiles/`（仅类与方法签名，不含方法体） |
 | 学习统计日志 | `<IDEA system>/codementor/learning-events.jsonl`（带体积上限轮转，不含源码） |
 
-「附带学习记忆」和「附带相关讲义」默认开启，发送前可在预览中核对摘要和片段。关闭附带不会删除本机数据。可在侧栏 `更多… → 隐私与数据…` 或 `项目画像…` 中随时撤销授权、清空学习记录或删除画像。完整边界与彻底清理步骤见 [隐私说明](PRIVACY.md) 与 [安装与数据清理指南](docs/INSTALL.md)。
+「附带学习记忆」和「附带相关讲义」默认开启，发送前可在预览中核对摘要和片段。关闭附带不会删除本机数据。可在侧栏 `更多… → 隐私与数据…` 或 `项目画像…` 中随时撤销授权、清空学习记录或删除画像。完整边界与彻底清理步骤见 [隐私说明](PRIVACY.md) 与 [安装与数据清理指南](docs/INSTALL.md)。学习记忆、课程笔记和薄弱点也可在本机导出为 JSON / Markdown，字段约定见 [结构化导出格式](docs/EXPORT_FORMAT.md)。
 
 ---
 
@@ -229,6 +229,7 @@ src/main/java/com/codementor/
 - [安装与数据清理指南](docs/INSTALL.md)
 - [隐私与数据说明](PRIVACY.md)
 - [架构说明](docs/ARCHITECTURE.md)
+- [结构化导出格式](docs/EXPORT_FORMAT.md)
 - [更新日志](CHANGELOG.md)
 - [问题反馈 / 功能建议](https://github.com/CreateKIBO/code_learning_helper/issues)
 
