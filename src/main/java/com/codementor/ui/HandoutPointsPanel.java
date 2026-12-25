@@ -45,17 +45,15 @@ final class HandoutPointsPanel extends JPanel {
     HandoutPointsPanel(Runnable onGenerate) {
         super(new BorderLayout(0, JBUI.scale(2)));
         setBorder(BorderFactory.createCompoundBorder(JBUI.Borders.customLineBottom(JBColor.border()), JBUI.Borders.empty(4, 2)));
-        JPanel top = new JPanel(new BorderLayout(JBUI.scale(6), 0));
+        JPanel top = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(2)));
         heading.setFont(heading.getFont().deriveFont(Font.BOLD));
-        top.add(heading, BorderLayout.CENTER);
-        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        top.add(heading);
         generate.getAccessibleContext().setAccessibleName(GENERATE);
         generate.setToolTipText("把本集讲义的相关片段发送给模型（先预览），生成 3~5 条学习重点并缓存");
         generate.addActionListener(event -> {
             if (!busy && generate.isEnabled()) onGenerate.run();
         });
-        buttons.add(generate);
-        top.add(buttons, BorderLayout.EAST);
+        top.add(generate);
         add(top, BorderLayout.NORTH);
         list.setLayout(new BoxLayout(list, BoxLayout.Y_AXIS));
         list.getAccessibleContext().setAccessibleName(TITLE);

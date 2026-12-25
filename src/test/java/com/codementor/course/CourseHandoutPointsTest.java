@@ -4,6 +4,7 @@ import com.codementor.course.CourseData.CourseView;
 import com.codementor.course.CourseHandoutPoints.State;
 import com.codementor.course.handout.HandoutException;
 import com.codementor.course.handout.HandoutImporter;
+import com.codementor.course.handout.HandoutMemory;
 import com.codementor.course.handout.HandoutModels.Binding;
 import com.codementor.course.handout.HandoutPoints;
 import com.google.gson.JsonObject;
@@ -126,7 +127,7 @@ class CourseHandoutPointsTest {
                 assertFalse(name.endsWith(".tmp"), "atomic replacement leaves no temporary file: " + path);
             }
         }
-        // pointsHash stays reserved and unwritten.
+        // Generating lesson points does not write per-document AI memory hashes.
         String index = Files.readString(courseDir.resolve("handouts-index.json"));
         assertTrue(index.contains("\"pointsHash\": \"\""), index);
 
@@ -134,6 +135,24 @@ class CourseHandoutPointsTest {
         var read = await(reopened.handoutPoints().view(s.view.id(), s.first));
         assertEquals(State.READY, read.state());
         assertEquals(saved.points(), read.points());
+        assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void savingHandoutMemoryDoesNotStaleLessonPoints() throws Exception {
+        Setup s = setup();
+        HandoutPoints.Input input = await(s.core.handoutPoints().prepare(s.view.id(), s.first, "", Runnable::run, () -> false));
+        await(s.core.handoutPoints().save(s.view.id(), input, points(input)));
+        String hashBefore = s.core.course(s.view.id()).lesson(s.first).handoutHash();
+        var doc = s.core.handouts().cachedIndex(s.view.id()).doc(s.docKey);
+        var sections = await(s.core.handouts().sections(s.view.id(), s.docKey));
+        String body = com.codementor.course.handout.HandoutRecall.clean(sections.get(0).rendered());
+        String quote = body.substring(0, Math.min(24, body.length()));
+        var notes = List.of(new HandoutMemory.Point(1, "下标", "从零开始", quote));
+        var updated = await(s.core.handouts().saveMemory(s.view.id(), doc, notes));
+        assertTrue(updated.hasMemory());
+        assertEquals(hashBefore, s.core.course(s.view.id()).lesson(s.first).handoutHash());
+        assertEquals(State.READY, await(s.core.handoutPoints().view(s.view.id(), s.first)).state());
         assertTrue(errors.isEmpty(), errors.toString());
     }
 

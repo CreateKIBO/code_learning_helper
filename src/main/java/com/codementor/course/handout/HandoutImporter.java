@@ -164,11 +164,20 @@ public final class HandoutImporter {
                 0, text.length(), "", List.copyOf(sections), List.of());
     }
 
-    /**
-     * Reads a public Feishu document from a link or share text. Only the canonical address is requested and
-     * kept; the HTML is parsed in memory and dropped. {@code fileHash} is the digest of the extracted text, so a
-     * refresh can tell whether the content changed.
-     */
+    /** Import and refresh both revalidate the source, even for old or edited indexes. */
+    public static HandoutModels.Parsed readPublicLink(URI input, BooleanSupplier cancelled) throws HandoutException {
+        URI link = HandoutLink.parse(input.toASCIIString());
+        if (cancelled.getAsBoolean()) throw new HandoutException("已取消。");
+        if (HandoutLink.isSpace(link)) {
+            throw new HandoutLinkException(HandoutLinkException.Kind.UNSUPPORTED_TYPE,
+                    "已识别为飞书知识库目录。请打开其中一篇公开文档，复制页面链接，或将有权导出的讲义作为文件导入。");
+        }
+        if (FeishuLink.allowedHost(link.getHost()) && link.getPath().matches("^/(wiki|docx|docs)/.*")) {
+            return readLink(link, new FeishuFetcher(), cancelled);
+        }
+        return RemoteHandout.parse(link, PublicLinkFetcher.fetch(link, cancelled), cancelled);
+    }
+
     public static HandoutModels.Parsed readLink(String input, FeishuFetcher fetcher, BooleanSupplier cancelled)
             throws HandoutException {
         URI canonical = FeishuLink.parse(input);

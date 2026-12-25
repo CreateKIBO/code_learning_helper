@@ -9,6 +9,8 @@ import com.codementor.course.handout.HandoutModels.Document;
 import com.codementor.course.handout.HandoutModels.Index;
 import com.codementor.course.handout.HandoutModels.Parsed;
 import com.codementor.course.handout.HandoutRecall;
+import com.codementor.course.handout.HandoutMemory;
+import com.codementor.course.handout.HandoutMemory.Point;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonParseException;
@@ -47,11 +49,15 @@ public final class CourseHandouts {
 
     public record DocView(String docKey, String title, String format, String sourcePath, long sourceModified,
                           long sourceSize, boolean wholeCourse, List<String> lessonIds, int sectionCount, int chars,
-                          long importedAt, long refreshedAt, String sourceKind, String sourceUrl) {
+                          long importedAt, long refreshedAt, String sourceKind, String sourceUrl,
+                          String contentHash, String pointsHash) {
+        public boolean hasMemory() { return !pointsHash.isEmpty(); }
+
         static DocView of(DocEntry entry) {
             return new DocView(entry.docKey, entry.title, entry.format, entry.sourcePath, entry.sourceModified,
                     entry.sourceSize, entry.binding.isCourse(), List.copyOf(entry.binding.lessonIds), entry.sectionCount,
-                    entry.chars, entry.importedAt, entry.refreshedAt, entry.sourceKind, entry.sourceUrl);
+                    entry.chars, entry.importedAt, entry.refreshedAt, entry.sourceKind, entry.sourceUrl,
+                    entry.contentHash, entry.pointsHash);
         }
 
         public boolean isPasted() { return HandoutModels.SOURCE_PASTE.equals(sourceKind); }
@@ -116,12 +122,17 @@ public final class CourseHandouts {
             synchronized (core.lock()) {
                 entries = new ArrayList<>(index.docs);
             }
-            return HandoutRecall.recall(entries.size(), position -> {
+            var memory = new HandoutMemory.Search();
+            var original = HandoutRecall.recall(entries.size(), position -> {
                 DocEntry entry = entries.get(position);
                 Document document = loadDocument(courseId, entry.docKey);
+                if (document != null && entry.binding.covers(lessonId) && !entry.pointsHash.isEmpty()) {
+                    memory.consider(document, query);
+                }
                 return document == null ? null
                         : new HandoutRecall.Source(entry.docKey, entry.title, entry.binding, document.sections);
             }, lessonId, query, code, request::isCancelled);
+            return request.isCancelled() ? List.of() : memory.combine(original);
         });
     }
 
@@ -143,6 +154,49 @@ public final class CourseHandouts {
             return List.copyOf(sources);
         });
     }
+
+    /** Snapshot checked against the version selected in the sidebar. */
+    public record StudyMaterial(List<HandoutModels.Section> sections, List<Point> points) {}
+
+    public CompletableFuture<StudyMaterial> studyMaterial(String courseId, DocView expected) {
+        return onStorage(() -> {
+            Document doc = currentDocument(courseId, loadIndex(courseId), expected);
+            return new StudyMaterial(List.copyOf(doc.sections), List.copyOf(doc.points));
+        });
+    }
+
+    public CompletableFuture<DocView> saveMemory(String courseId, DocView expected, List<Point> points) {
+        List<Point> confirmed = List.copyOf(points);
+        return onStorage(() -> {
+            Index index = loadIndex(courseId);
+            Document current = currentDocument(courseId, index, expected);
+            if (!HandoutMemory.matches(confirmed, current.sections)) throw new IllegalArgumentException("无法核对原文，请重新整理。");
+            DocEntry entry = copy(index.find(expected.docKey()));
+            entry.pointsHash = confirmed.isEmpty() ? "" : CourseIds.digest(GSON.toJson(confirmed));
+            Document updated = new Document();
+            updated.docTitle = current.docTitle;
+            updated.docKey = current.docKey;
+            updated.version = current.version;
+            updated.format = current.format;
+            updated.contentHash = current.contentHash;
+            updated.parserVersion = current.parserVersion;
+            updated.sections = current.sections;
+            updated.points = confirmed;
+            return store(courseId, index, entry, updated, entry.docKey);
+        });
+    }
+
+    private Document currentDocument(String courseId, Index index, DocView expected) throws IOException {
+        DocEntry entry = index.find(expected.docKey());
+        if (entry == null) throw new IllegalStateException("这份讲义已移除。");
+        Document doc = loadDocument(courseId, entry.docKey);
+        if (doc == null || !doc.contentHash.equals(expected.contentHash()) || !entry.contentHash.equals(expected.contentHash())
+                || !entry.pointsHash.equals(expected.pointsHash())) {
+            throw new IllegalStateException("讲义或记忆已变更，请重新打开。");
+        }
+        return doc;
+    }
+
 
     /** The stored sections of one handout (for comparing a refresh with what is stored). */
     public CompletableFuture<List<HandoutModels.Section>> sections(String courseId, String docKey) {
@@ -210,10 +264,16 @@ public final class CourseHandouts {
                 entry.docKey = docKey;
                 entry.importedAt = previous.importedAt;
                 entry.refreshedAt = core.now();
-                entry.pointsHash = previous.pointsHash;
                 fill(entry, parsed, previous.binding.copy());
             }
-            return store(courseId, index, entry, document(docKey, parsed), docKey);
+            Document refreshed = document(docKey, parsed);
+            DocEntry previous = index.find(docKey);
+            if (previous.contentHash.equals(entry.contentHash) && !previous.pointsHash.isEmpty()) {
+                Document original = currentDocument(courseId, index, DocView.of(previous));
+                refreshed.points = original.points;
+                entry.pointsHash = previous.pointsHash;
+            }
+            return store(courseId, index, entry, refreshed, docKey);
         });
     }
 

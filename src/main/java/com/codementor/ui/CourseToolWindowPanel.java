@@ -422,7 +422,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
             details.setSelectedComponent(memoryTab);
             generateHandoutPoints();
         });
-        var linkHandout = menu.add("从飞书公开链接导入本集讲义…");
+        var linkHandout = menu.add("从公开链接导入本集讲义…");
         linkHandout.setEnabled(canImport);
         linkHandout.addActionListener(event -> handoutFlow.importLink(course, lessonId));
         menu.show(lessonMore, 0, lessonMore.getHeight());
@@ -921,7 +921,7 @@ final class CourseToolWindowPanel extends JPanel implements Disposable {
         var importHandouts = menu.add("导入课程讲义（文件或文件夹）…");
         importHandouts.setEnabled(course != null && !handoutFlow.isBusy());
         importHandouts.addActionListener(event -> handoutFlow.importFiles(course, null));
-        var linkHandouts = menu.add("从飞书公开链接导入讲义…");
+        var linkHandouts = menu.add("从公开链接导入讲义…");
         linkHandouts.setEnabled(course != null && !handoutFlow.isBusy());
         linkHandouts.addActionListener(event -> handoutFlow.importLink(course, null));
         var manageHandouts = menu.add("管理讲义…");

@@ -73,7 +73,7 @@ intellijPlatform {
             <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-12</h3>
             <ul>
                 <li>Follow course Q&amp;A in chat bubbles and revisit recurring questions across lessons.</li>
-                <li>Import Markdown, text, DOCX, PPTX, text-based PDF, pasted notes or public Feishu documents. Preview stored sections and code, then include relevant excerpts in course requests.</li>
+                <li>Import Markdown, text, DOCX, PPTX, text-based PDF, pasted notes or public web pages and files. Optionally review AI-generated study notes alongside their source quotes before saving.</li>
                 <li>Code reviews and course practice now share learning summaries. Code locations stay local to each project. View or clear both layers from the tool window.</li>
                 <li>Improved narrow sidebar layouts, Chinese PDF extraction and cancellation of background imports.</li>
             </ul>

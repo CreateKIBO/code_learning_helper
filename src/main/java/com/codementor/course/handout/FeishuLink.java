@@ -43,7 +43,10 @@ public final class FeishuLink {
         String[] parts = path.replaceAll("^/+", "").split("/");
         String type = parts.length > 0 ? parts[0].toLowerCase(Locale.ROOT) : "";
         if (OTHER_PATHS.contains(type)) throw new HandoutLinkException(HandoutLinkException.Kind.UNSUPPORTED_TYPE);
-        if (!DOCUMENT_PATHS.contains(type) || parts.length < 2 || !TOKEN.matcher(parts[1]).matches()) {
+        if (type.equals("wiki") && parts.length == 3 && parts[1].equals("space") && parts[2].matches("[0-9]{1,32}")) {
+            return canonical(uri.getHost(), "/wiki/space/" + parts[2]);
+        }
+        if (!DOCUMENT_PATHS.contains(type) || parts.length != 2 || !TOKEN.matcher(parts[1]).matches()) {
             throw new HandoutLinkException(HandoutLinkException.Kind.INVALID);
         }
         return canonical(uri.getHost(), "/" + type + "/" + parts[1]);
