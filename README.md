@@ -1,14 +1,17 @@
 <div align="center">
   <img src="src/main/resources/META-INF/pluginIcon.svg" width="72" height="72" alt="CodeMentor Logo" />
   <h1>CodeMentor</h1>
-  <p><strong>面向 IntelliJ IDEA 的 Java / JavaWeb 代码导师与浮动跟课播放器</strong></p>
+  <p><strong>无需配 AI、开箱即用的浮动跟课播放器，以及 IntelliJ IDEA 中的 Java 代码导师</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-1.8.0-2ea44f" alt="Version 1.8.0" />
-    <img src="https://img.shields.io/badge/IntelliJ%20IDEA-2023.1%E2%80%932026.3-087cfa" alt="IntelliJ IDEA 2023.1–2026.3" />
+    <img src="https://img.shields.io/badge/version-2.0.0-2ea44f" alt="Version 2.0.0" />
+    <img src="https://img.shields.io/badge/IDEA%20%2F%20PyCharm%20%2F%20GoLand%20%2F%20CLion-2023.1%E2%80%932026.3-087cfa" alt="IntelliJ IDEA, PyCharm, GoLand, CLion 2023.1–2026.3" />
     <img src="https://img.shields.io/badge/Java-17%2B-orange" alt="Java 17+" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 License" /></a>
   </p>
   <p>
+    <a href="README.en.md">English</a> ·
+    <a href="#无需配-ai开箱即用的浮动跟课播放器">浮动跟课播放器</a> ·
+    <a href="#多-ide-能力边界对照表">多 IDE 对照</a> ·
     <a href="#界面预览">界面预览</a> ·
     <a href="#核心功能">核心功能</a> ·
     <a href="#安装与配置">安装与配置</a> ·
@@ -22,12 +25,35 @@
 
 ## 简介
 
-CodeMentor 将 **Java 代码辅导** 与 **课程跟学工具** 整合到 IntelliJ IDEA 右侧工具窗口中，打开 **CodeMentor** 即可在「代码导师」与「跟课助手」两个标签页间切换：
+CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **IntelliJ IDEA 中的 Java 代码导师** 放在同一套本机学习工具里。打开 **CodeMentor** 后，可在「跟课助手」中导入课程、记笔记；在 IntelliJ IDEA 中还可切换到「代码导师」。
 
-- **代码导师**：围绕当前 Java 方法或选区提供逐段讲解、代码评审、下一步思路与追问；改完代码可直接原地校验，不替你盲写整个工程，强调「先看懂、自己改、再验证」。
-- **跟课助手**：支持导入 B 站课程与本地视频文件夹，在独立浮动窗口中边看课边记时间点笔记、做练习；观看进度、笔记、字幕与问答在所有 IDEA 项目间共享。
+- **跟课助手**：支持导入 B 站课程与本地视频文件夹，在独立浮动窗口中边看课边记时间点笔记。观看进度、笔记、字幕与问答在同一台机器的多个项目间共享。
+- **代码导师**：仅在 IntelliJ IDEA 中提供。围绕当前 Java 方法或选区做逐段讲解、代码评审、下一步思路与追问；改完代码可原地校验，不替你改写整个工程。
 
-> 仅使用「跟课助手」看课、记笔记与导入本地视频时，**无需配置 AI 模型**。
+> 只看课、记笔记、导入本地视频或讲义时，**无需配置 AI 模型**。
+
+从旧版 `1.x` 本地 ZIP（插件 ID `com.codementor`）升级到 `2.0.0`（`io.github.createkibo.codementor`）时，请先卸载旧插件再安装新包。本机课程、笔记、记忆、设置与 API Key 会自动保留。详见 [安装与数据清理指南](docs/INSTALL.md)。
+
+---
+
+## 无需配 AI、开箱即用的浮动跟课播放器
+
+导入 B 站课程或本地视频文件夹后，点「继续学习」即可打开独立窗口。切换编辑器页签、隐藏侧栏或关闭发起播放的项目都不会中断播放。播放器支持纯净模式、置顶、可手动调节的失焦透明度，以及右侧时间点笔记栏。本地视频通过本机回环地址播放，不联网。
+
+---
+
+## 多 IDE 能力边界对照表
+
+| 能力 | IntelliJ IDEA | PyCharm | GoLand | CLion |
+|------|:-------------:|:-------:|:------:|:-----:|
+| 浮动跟课播放器、课程进度与笔记 | 支持 | 支持 | 支持 | 支持 |
+| 讲义导入、本集学习重点、可选 AI 讲义记忆 | 支持 | 支持 | 支持 | 支持 |
+| 跟课提问附带当前语言选区或函数 | Java | Python | Go | C / C++ |
+| 跟课提问附带配置文件片段 | 支持 | 支持 | 支持 | 支持 |
+| Java 代码导师、绑定练习、检查练习 | 支持 | 不提供 | 不提供 | 不提供 |
+| 双层学习者记忆与 JSON / Markdown 导出 | 支持 | 支持 | 支持 | 支持 |
+
+兼容范围为上述 IDE 的 2023.1–2026.3。
 
 ---
 
@@ -111,7 +137,7 @@ CodeMentor 将 **Java 代码辅导** 与 **课程跟学工具** 整合到 Intell
 
 | 项目 | 要求 |
 |------|------|
-| **适用的 IntelliJ IDEA 版本** | 2023.1–2026.3，包含各版本线的补丁版本（build `231`–`263.*`）。适用于 Community、Ultimate 及 2025.3 起的统一版。 |
+| **适用的 IDE 版本** | IntelliJ IDEA、PyCharm、GoLand、CLion 2023.1–2026.3，包含各版本线的补丁版本（build `231`–`263.*`）。 |
 | **推荐的 IntelliJ IDEA 版本** | **2024.1.1**。这是 CodeMentor 日常构建和测试所用的版本，Windows 上已验证浮动播放器。 |
 | **浮动播放器** | Windows x64 默认使用内置 WebView2；macOS / Linux 或 WebView2 不可用时自动回退至 IDEA 内置 JCEF 或系统浏览器 |
 | **AI 模型（可选）** | 任意 OpenAI 兼容的 Chat Completions 接口与 API Key（仅 AI 辅导与问答需要） |
@@ -120,9 +146,9 @@ CodeMentor 将 **Java 代码辅导** 与 **课程跟学工具** 整合到 Intell
 
 ### 安装插件
 
-1. 从 [Releases](https://github.com/CreateKIBO/code_learning_helper/releases) 下载最新离线包 `code-mentor-1.8.0.zip`（或按下方[开发者指南](#开发者指南)自行构建）。
-2. 在 IDEA 中打开 `Settings / Preferences → Plugins`，点击右上角 `⚙` 选择 **Install Plugin from Disk...**。
-3. 选中下载的 ZIP 文件，按提示重启 IDEA。
+1. 从 [Releases](https://github.com/CreateKIBO/code_learning_helper/releases) 下载最新离线包 `CodeMentor-2.0.0.zip`（或按下方[开发者指南](#开发者指南)自行构建）。
+2. 在 IDE 中打开 `Settings / Preferences → Plugins`，点击右上角 `⚙` 选择 **Install Plugin from Disk...**。
+3. 选中下载的 ZIP 文件，按提示重启 IDE。若本机已安装插件 ID 为 `com.codementor` 的 1.x 版本，请先卸载并重启，再安装 2.0.0。
 
 ### 配置模型（可选）
 
@@ -196,7 +222,7 @@ GitHub Actions 用 Plugin Verifier 分别检查各 IDEA 功能版本线，并抽
 
 已有目标 IDE 时，可用 `-PverificationIdePath=<IDEA 安装目录>` 验证本机安装。
 
-构建完成后，离线安装包生成在 `build/distributions/code-mentor-1.8.0.zip`。启动独立沙箱 IDEA 调试：
+构建完成后，离线安装包生成在 `build/distributions/CodeMentor-2.0.0.zip`。启动独立沙箱 IDEA 调试：
 
 ```powershell
 .\gradlew.bat runIde
@@ -227,7 +253,9 @@ src/main/java/com/codementor/
 ## 相关文档与反馈
 
 - [安装与数据清理指南](docs/INSTALL.md)
+- [JetBrains Marketplace 上架检查清单](docs/MARKETPLACE_CHECKLIST.md)
 - [隐私与数据说明](PRIVACY.md)
+- [English README](README.en.md)
 - [架构说明](docs/ARCHITECTURE.md)
 - [结构化导出格式](docs/EXPORT_FORMAT.md)
 - [更新日志](CHANGELOG.md)
