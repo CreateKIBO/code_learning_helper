@@ -5,7 +5,6 @@ import com.codementor.model.PrivacyFilter;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 
 /** Privacy and size bounds applied before anything is written. */
 public final class StructuredExportSanitizer {
@@ -22,9 +21,11 @@ public final class StructuredExportSanitizer {
 
     public static String text(String value, int limit) {
         if (value == null || value.isBlank()) return "";
-        String masked = PrivacyFilter.mask(value);
+        String masked = PrivacyFilter.maskSourceCode(value);
         if (masked.length() <= limit) return masked;
-        return masked.substring(0, limit);
+        int end = limit;
+        if (end > 0 && Character.isHighSurrogate(masked.charAt(end - 1))) end--;
+        return masked.substring(0, end);
     }
 
     public static String notes(String value) {
@@ -51,14 +52,6 @@ public final class StructuredExportSanitizer {
             return "";
         }
         return path;
-    }
-
-    public static boolean looksLikeSecretField(String name) {
-        if (name == null) return false;
-        String key = name.toLowerCase(Locale.ROOT);
-        return key.contains("apikey") || key.contains("api_key") || key.contains("cookie")
-                || key.contains("password") || key.equals("localpath") || key.equals("subtitlepath")
-                || key.equals("sourceroot") || key.equals("sourcepath") || key.equals("projectkey");
     }
 
     public static List<String> texts(List<String> values, int limitEach) {

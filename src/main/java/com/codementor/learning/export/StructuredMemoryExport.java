@@ -217,8 +217,9 @@ public final class StructuredMemoryExport {
                 .filter(entry -> status.equals(entry.status())).toList();
         if (group.isEmpty()) return;
         out.append("### ").append(heading).append("\n\n");
+        String box = "MASTERED".equals(status) ? "- [x] " : "- [ ] ";
         for (StructuredExportSnapshot.MemoryEntry entry : group) {
-            out.append("- [ ] ").append(escape(entry.knowledgePoint()));
+            out.append(box).append(escape(entry.knowledgePoint()));
             if (!entry.patternSummary().isBlank()) out.append(" — ").append(escape(entry.patternSummary()));
             out.append('\n');
             if (!entry.recentQuestions().isEmpty()) {

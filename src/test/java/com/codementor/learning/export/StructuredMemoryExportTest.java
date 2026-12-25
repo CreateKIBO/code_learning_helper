@@ -72,6 +72,38 @@ class StructuredMemoryExportTest {
         assertEquals("src/Main.java", StructuredExportSanitizer.relativePath("src/Main.java"));
         String masked = StructuredExportSanitizer.snippet("api_key = \"sk-secret-value-123456\"");
         assertFalse(masked.contains("sk-secret-value-123456"));
+        String define = StructuredExportSanitizer.notes("#define API_KEY \"c-raw-api-key\"\nint ready = 1;");
+        assertFalse(define.contains("c-raw-api-key"));
+        assertTrue(define.contains("#define API_KEY \"***\""));
+    }
+
+    @Test
+    void truncationDoesNotSplitASurrogatePair() {
+        String emoji = "\uD83D\uDE00";
+        String cut = StructuredExportSanitizer.text("ab" + emoji + "cd", 3);
+        assertEquals("ab", cut);
+        assertFalse(Character.isHighSurrogate(cut.charAt(cut.length() - 1)));
+        assertEquals("ab" + emoji, StructuredExportSanitizer.text("ab" + emoji + "cd", 4));
+    }
+
+    @Test
+    void masteredItemsUseCheckedObsidianTasks() {
+        var mastered = new StructuredExportSnapshot.MemoryEntry(
+                "m2", "循环边界", "已经改对", "MASTERED", List.of("REVIEW"),
+                2, 2, 2, List.of(), List.of(),
+                "2026-12-25T06:00:00Z", "course-1", List.of());
+        var active = new StructuredExportSnapshot.MemoryEntry(
+                "m3", "空指针", "还在练", "ACTIVE", List.of("QUESTION"),
+                1, 1, 0, List.of(), List.of(),
+                "2026-12-25T06:00:00Z", "course-1", List.of());
+        StructuredExportSnapshot snapshot = new StructuredExportSnapshot(1, "2026-12-25T06:16:00Z", "MEMORY_ONLY",
+                false, List.of(sample(false).learnerMemory().get(0), mastered, active), List.of(),
+                new StructuredExportSnapshot.WeakPoints(0, 0, 0, 0, 0, 0, 0, List.of()));
+        String markdown = StructuredMemoryExport.toMarkdown(snapshot);
+        assertTrue(markdown.contains("- [ ] 数组下标"));
+        assertTrue(markdown.contains("- [ ] 空指针"));
+        assertTrue(markdown.contains("- [x] 循环边界"));
+        assertFalse(markdown.contains("- [ ] 循环边界"));
     }
 
     @Test

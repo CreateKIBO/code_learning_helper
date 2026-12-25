@@ -183,16 +183,20 @@ public final class StructuredExportCollector {
             if (index == null) return List.of();
             for (CourseHandouts.DocView doc : index.docs()) {
                 if (!doc.hasMemory()) continue;
-                CourseHandouts.StudyMaterial material = library.handouts().studyMaterial(courseId, doc)
-                        .get(WAIT_SECONDS, TimeUnit.SECONDS);
-                if (material == null) continue;
-                for (HandoutMemory.Point point : material.points()) {
-                    out.add(new StructuredExportSnapshot.HandoutMemoryPoint(
-                            StructuredExportSanitizer.text(doc.title(), 200),
-                            point.section(),
-                            StructuredExportSanitizer.text(point.concept(), 120),
-                            StructuredExportSanitizer.text(point.note(), StructuredExportSanitizer.MAX_TEXT_CHARS),
-                            StructuredExportSanitizer.text(point.quote(), 200)));
+                try {
+                    CourseHandouts.StudyMaterial material = library.handouts().studyMaterial(courseId, doc)
+                            .get(WAIT_SECONDS, TimeUnit.SECONDS);
+                    if (material == null) continue;
+                    for (HandoutMemory.Point point : material.points()) {
+                        out.add(new StructuredExportSnapshot.HandoutMemoryPoint(
+                                StructuredExportSanitizer.text(doc.title(), 200),
+                                point.section(),
+                                StructuredExportSanitizer.text(point.concept(), 120),
+                                StructuredExportSanitizer.text(point.note(), StructuredExportSanitizer.MAX_TEXT_CHARS),
+                                StructuredExportSanitizer.text(point.quote(), 200)));
+                    }
+                } catch (Exception ignored) {
+                    // One unreadable or concurrently refreshed handout must not drop the rest of the course.
                 }
             }
         } catch (Exception ignored) {

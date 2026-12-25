@@ -133,6 +133,45 @@ class StructuredExportCollectorTest {
         assertTrue(errors.isEmpty(), errors.toString());
     }
 
+    @Test
+    void oneUnreadableHandoutDoesNotDropTheRestOfTheCourseMemory() throws Exception {
+        CourseLibraryCore library = openLibrary();
+        Course course = new Course("BV12J41137hu", "Java");
+        course.lessons.add(new Lesson("BV12J41137hu", 0, 1, "第1课"));
+        CourseView imported = library.importCourse(course);
+        String lessonId = imported.lessons().get(0).id();
+        var broken = library.handouts().add(imported.id(),
+                HandoutImporter.paste("损坏讲义", "数组下标从零开始。"),
+                Binding.lessons(List.of(lessonId))).get(5, TimeUnit.SECONDS);
+        library.handouts().saveMemory(imported.id(), broken,
+                List.of(new HandoutMemory.Point(1, "损坏点", "不应出现", "数组下标从零开始")))
+                .get(5, TimeUnit.SECONDS);
+        var kept = library.handouts().add(imported.id(),
+                HandoutImporter.paste("完好讲义", "循环条件要覆盖边界。"),
+                Binding.lessons(List.of(lessonId))).get(5, TimeUnit.SECONDS);
+        library.handouts().saveMemory(imported.id(), kept,
+                List.of(new HandoutMemory.Point(1, "完好点", "边界要核对", "循环条件要覆盖边界")))
+                .get(5, TimeUnit.SECONDS);
+        library.flush().get(5, TimeUnit.SECONDS);
+
+        Path brokenFile = root.resolve("courses").resolve(CourseIds.courseKey(imported.id()))
+                .resolve("handouts").resolve(broken.docKey() + ".json");
+        Files.writeString(brokenFile, "{not-json", StandardCharsets.UTF_8);
+
+        CourseLibraryCore reopened = openLibrary();
+        LearnerMemoryCore memory = openMemory();
+        StructuredExportSnapshot snapshot = StructuredExportCollector.collect(
+                reopened, memory, null, "/projects/a",
+                new StructuredExportOptions(StructuredExportOptions.Format.JSON,
+                        StructuredExportOptions.Scope.ALL_COURSES, imported.id(), false),
+                Instant.parse("2026-12-25T06:16:00Z"));
+        String json = StructuredMemoryExport.toJson(snapshot);
+        assertTrue(json.contains("完好点"));
+        assertTrue(json.contains("边界要核对"));
+        assertFalse(json.contains("损坏点"));
+        assertFalse(json.contains("不应出现"));
+    }
+
     private CourseLibraryCore openLibrary() throws Exception {
         ExecutorService io = Executors.newSingleThreadExecutor();
         executors.add(io);
