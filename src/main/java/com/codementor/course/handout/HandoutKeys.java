@@ -48,7 +48,9 @@ public final class HandoutKeys {
     public static String lessonHash(HandoutModels.Index index, String lessonId) {
         List<String> parts = new ArrayList<>();
         for (HandoutModels.DocEntry doc : index.docs) {
-            if (doc.binding.covers(lessonId)) parts.add(doc.docKey + ":" + doc.contentHash);
+            if (doc.binding.covers(lessonId)) {
+                parts.add(doc.docKey + ":" + doc.contentHash + (doc.pointsHash.isEmpty() ? "" : ":" + doc.pointsHash));
+            }
         }
         if (parts.isEmpty()) return "";
         parts.sort(null);

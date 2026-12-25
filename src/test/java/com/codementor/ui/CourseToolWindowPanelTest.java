@@ -656,6 +656,39 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         }
     }
 
+    public void testHandoutMemoryIsOptInAndCanBeManagedAfterImport() throws Exception {
+        var parsed = com.codementor.course.handout.HandoutImporter.paste("示例", "数组下标从零开始。");
+        var binding = com.codementor.course.handout.HandoutModels.Binding.course();
+        var dialog = new HandoutImportDialog(getProject(), parsed, library.course(courseId), null, binding,
+                null, null, false, "确认导入");
+        try {
+            assertFalse(dialog.organizeAfterSaving());
+            var checkbox = (javax.swing.JCheckBox) named(dialog.createCenterPanel(), "保存后用 AI 整理为讲义记忆（发送前预览）");
+            checkbox.doClick();
+            assertTrue(dialog.organizeAfterSaving());
+        } finally {
+            dialog.close(0);
+        }
+        var doc = library.handouts().add(courseId, parsed, binding).get(5, TimeUnit.SECONDS);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var list = (javax.swing.JList<?>) named(panel, "这门课的讲义资料");
+            list.setSelectedIndex(0);
+            assertNotNull(named(panel, "公开链接…"));
+            assertTrue(named(panel, "AI 整理…").isEnabled());
+            var point = new com.codementor.course.handout.HandoutMemory.Point(1, "数组", "访问时检查范围", "数组下标");
+            var saved = library.handouts().saveMemory(courseId, doc, List.of(point)).get(5, TimeUnit.SECONDS);
+            settle();
+            assertTrue(named(panel, "讲义记忆…").isEnabled());
+            library.handouts().saveMemory(courseId, saved, List.of()).get(5, TimeUnit.SECONDS);
+            settle();
+            assertTrue(named(panel, "AI 整理…").isEnabled());
+        } finally {
+            panel.dispose();
+        }
+    }
+
     public void testHandoutImportButtonOffersFilesPasteAndPublicLink() throws Exception {
         var panel = new CourseToolWindowPanel(getProject());
         try {

@@ -14,6 +14,7 @@ import com.codementor.review.VerificationRequest;
 import com.codementor.review.VerificationResult;
 import com.codementor.settings.ApiKeyStore;
 import com.codementor.course.CourseTutor;
+import com.codementor.course.handout.HandoutMemory;
 import com.google.gson.Gson;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -23,6 +24,7 @@ import com.intellij.util.concurrency.AppExecutorUtil;
 
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
@@ -161,6 +163,23 @@ public final class ZhiPuModelClient implements ReviewService {
                             });
                 },
                 success, failure));
+    }
+
+    public CancellableRequest organizeHandout(ModelRequestConfig config, HandoutMemory.Request request,
+            String requestId, BooleanSupplier allowed, Consumer<List<HandoutMemory.Point>> success, Consumer<String> failure) {
+        return startWorker(() -> executeOperation(requestId, "整理讲义",
+                new OperationMessages("", "讲义记忆格式不正确：", "整理讲义失败：", "整理讲义失败，请重试。"),
+                apiKey -> {
+                    String body = buildRequestBody(config, HandoutMemory.INSTRUCTIONS, request.data(), true, DEFAULT_MAX_TOKENS);
+                    return sendAndParseWithRetry(transport, config, apiKey, body, requestId, "整理讲义", allowed,
+                            content -> {
+                                try {
+                                    return HandoutMemory.parse(request, content);
+                                } catch (RuntimeException invalid) {
+                                    throw new JsonResponseParser.ParseException("未返回可核对原文的知识点。");
+                                }
+                            });
+                }, success, failure));
     }
 
     private CancellableRequest startWorker(Runnable task) {
