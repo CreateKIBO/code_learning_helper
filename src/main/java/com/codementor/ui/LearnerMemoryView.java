@@ -70,6 +70,7 @@ final class LearnerMemoryView extends JPanel {
     private final JBLabel summary = new JBLabel(" ");
     private final JButton master = new JButton("我已掌握");
     private final JButton delete = new JButton("删除");
+    private final JButton export = new JButton("导出…");
     private final JButton jump = new JButton("跳转");
     private final LearnerMemoryCore.Listener listener = () -> later(this::load);
 
@@ -96,8 +97,10 @@ final class LearnerMemoryView extends JPanel {
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
         master.setToolTipText("立即标为已掌握；以后在新的学习里再卡住会重新打开");
         delete.setToolTipText("删除这条卡点和它在本项目中的代码位置");
+        export.setToolTipText("把学习记忆、课程笔记和薄弱点导出到本机，不联网");
         buttons.add(master);
         buttons.add(delete);
+        buttons.add(export);
         top.add(buttons, BorderLayout.EAST);
         add(top, BorderLayout.NORTH);
 
@@ -153,6 +156,7 @@ final class LearnerMemoryView extends JPanel {
             if (entry != null) core.master(entry.memoryId());
         });
         delete.addActionListener(event -> deleteSelected());
+        export.addActionListener(event -> StructuredExportUi.start(project, ""));
         jump.addActionListener(event -> jumpToSelected());
         updateButtons();
     }

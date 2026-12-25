@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- 新增本机「导出学习资料」：可将双层学习者记忆、课程笔记、本集学习重点、已确认讲义记忆和薄弱点导出为 JSON（schemaVersion 1）和/或适配 Obsidian 的 Markdown。默认不附带代码位置，不联网，也不改变原有「导出复习清单」。
 - 补齐 Python、Go、C、C++ 跟课离线回归语料，并默认排除 `secrets.*` 与 `credentials.*`。
 - Plugin Verifier 在 IDEA 版本线之外抽样检查 PyCharm、GoLand 与 CLion。这些 IDE 不捆绑 Java 插件，校验时只忽略可选 Java PSI 的已知未解析引用。
 - 支持从公开 HTTPS 网页和文件链接读取单篇讲义。可识别飞书知识库目录并提示改用具体文档。
