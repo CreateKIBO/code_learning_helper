@@ -122,6 +122,23 @@ class PrivacyFilterTest {
     }
 
     @Test
+    void environmentLookupsAreNotMaskedAsLiteralSecrets() {
+        String python = """
+                api_key = os.getenv("OPENAI_API_KEY")
+                password = os.environ.get("DB_PASSWORD")
+                """;
+        assertEquals(python, PrivacyFilter.mask(python));
+
+        String go = "secret := os.Getenv(\"APP_SECRET\")";
+        assertEquals(go, PrivacyFilter.mask(go));
+        assertEquals(go, PrivacyFilter.maskSourceCode(go));
+
+        String c = "char *token = getenv(\"API_TOKEN\");";
+        assertEquals(c, PrivacyFilter.mask(c));
+        assertEquals(c, PrivacyFilter.maskSourceCode(c));
+    }
+
+    @Test
     void isNullSafeAndIdempotent() {
         assertNull(PrivacyFilter.mask(null));
         assertEquals("", PrivacyFilter.mask(""));

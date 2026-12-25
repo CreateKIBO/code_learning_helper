@@ -91,7 +91,7 @@ flowchart TD
 
 `ProjectFilePath` 先将目标解析为项目相对路径，并标记它是否真正位于项目根内。`OutboundRequestGuard.evaluateFile()` 在 PSI 和 `.codementor/rules.md` 读取前检查项目边界及文件排除策略。
 
-`FileExclusionPolicy` 始终排除 `.env`、常见私钥/证书/密钥库、凭据 JSON，以及 `.git`、`.idea`、`build`、`target`、`out`、`node_modules`。用户还可以配置最多 100 条自定义 glob，每条最多 256 个字符。
+`FileExclusionPolicy` 始终排除 `.env`、`secrets.*`、`credentials.*`、常见私钥/证书/密钥库、凭据 JSON，以及 `.git`、`.idea`、`build`、`target`、`out`、`node_modules`。用户还可以配置最多 100 条自定义 glob，每条最多 256 个字符。
 
 ### 4.2 有界上下文与脱敏预览
 

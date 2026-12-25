@@ -22,6 +22,8 @@ public final class FileExclusionPolicy {
             "id_rsa",
             "id_ed25519",
             "credentials.json",
+            "credentials.*",
+            "secrets.*",
             "service-account*.json",
             "**/.git/**",
             "**/.idea/**",

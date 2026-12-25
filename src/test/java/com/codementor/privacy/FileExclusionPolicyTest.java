@@ -17,8 +17,15 @@ class FileExclusionPolicyTest {
         assertTrue(policy.evaluate("CONFIG/CLIENT.PEM").excluded());
         assertTrue(policy.evaluate("config/local.jks").excluded());
         assertTrue(policy.evaluate("config/credentials.json").excluded());
+        assertTrue(policy.evaluate("app/secrets.py").excluded());
+        assertTrue(policy.evaluate("config/credentials.py").excluded());
+        assertTrue(policy.evaluate("internal/credentials.go").excluded());
+        assertTrue(policy.evaluate("config/credentials.yaml").excluded());
+        assertTrue(policy.evaluate("certs/client.key").excluded());
         assertTrue(policy.evaluate("build/generated/Secret.java").excluded());
         assertTrue(policy.evaluate("module/target/generated/Dto.java").excluded());
+        assertFalse(policy.evaluate("src/secret_santa.py").excluded());
+        assertFalse(policy.evaluate("src/main.go").excluded());
     }
 
     @Test
