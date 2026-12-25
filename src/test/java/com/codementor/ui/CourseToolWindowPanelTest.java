@@ -657,6 +657,77 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
         }
     }
 
+    public void testHandoutMemoryIsOptInAndCanBeManagedAfterImport() throws Exception {
+        var parsed = com.codementor.course.handout.HandoutImporter.paste("示例", "数组下标从零开始。");
+        var binding = com.codementor.course.handout.HandoutModels.Binding.course();
+        var dialog = new HandoutImportDialog(getProject(), parsed, library.course(courseId), null, binding,
+                null, null, false, "确认导入");
+        try {
+            assertFalse(dialog.organizeAfterSaving());
+            var checkbox = (javax.swing.JCheckBox) named(dialog.createCenterPanel(), "保存后用 AI 整理为讲义记忆（发送前预览）");
+            checkbox.doClick();
+            assertTrue(dialog.organizeAfterSaving());
+        } finally {
+            dialog.close(0);
+        }
+        var doc = library.handouts().add(courseId, parsed, binding).get(5, TimeUnit.SECONDS);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var list = (javax.swing.JList<?>) named(panel, "这门课的讲义资料");
+            list.setSelectedIndex(0);
+            assertTrue(named(panel, "AI 整理…").isEnabled());
+            assertTrue(named(panel, "生成本集学习重点").isVisible());
+            var point = new com.codementor.course.handout.HandoutMemory.Point(1, "数组", "访问时检查范围", "数组下标");
+            var saved = library.handouts().saveMemory(courseId, doc, List.of(point)).get(5, TimeUnit.SECONDS);
+            settle();
+            assertTrue(named(panel, "讲义记忆…").isEnabled());
+            library.handouts().saveMemory(courseId, saved, List.of()).get(5, TimeUnit.SECONDS);
+            settle();
+            assertTrue(named(panel, "AI 整理…").isEnabled());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    public void testNarrowHandoutSidebarKeepsPointsAndMemoryActionsVisible() throws Exception {
+        library.handouts().add(courseId, com.codementor.course.handout.HandoutImporter.paste("循环讲义", POINTS_HANDOUT),
+                com.codementor.course.handout.HandoutModels.Binding.course()).get(10, TimeUnit.SECONDS);
+        var panel = new CourseToolWindowPanel(getProject());
+        try {
+            settle();
+            var tab = find(panel, CourseMemoryTab.class);
+            ((javax.swing.JTabbedPane) tab.getParent()).setSelectedComponent(tab);
+            tab.showHandouts();
+            settle();
+            HandoutListView list = find(panel, HandoutListView.class);
+            ((javax.swing.JList<?>) named(list, "这门课的讲义资料")).setSelectedIndex(0);
+            settle();
+            assertNull("public links stay in the import menu", named(list, "公开链接…"));
+            JButton generate = (JButton) named(list, "生成本集学习重点");
+            JButton memory = (JButton) named(list, "AI 整理…");
+            JButton importButton = (JButton) named(list, "导入…");
+            assertNotNull(generate);
+            assertNotNull(memory);
+            assertNotNull(importButton);
+            for (int width : new int[]{280, 320, 360}) {
+                panel.setSize(width, 800);
+                layoutTree(panel);
+                list.setSize(width, Math.max(480, list.getPreferredSize().height));
+                layoutTree(list);
+                for (JButton button : List.of(generate, memory, importButton)) {
+                    assertTrue(button.getText() + " " + button.getWidth() + "x" + button.getHeight(),
+                            button.getWidth() > 0 && button.getHeight() > 0);
+                    java.awt.Point at = SwingUtilities.convertPoint(button.getParent(), button.getLocation(), list);
+                    assertTrue(button.getText() + " stays inside the narrow sidebar",
+                            at.x + button.getWidth() <= width + 8);
+                }
+            }
+        } finally {
+            panel.dispose();
+        }
+    }
+
     public void testHandoutImportButtonOffersFilesPasteAndPublicLink() throws Exception {
         var panel = new CourseToolWindowPanel(getProject());
         try {
@@ -673,7 +744,7 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
             for (Component item : menu.getComponents()) {
                 if (item instanceof javax.swing.JMenuItem menuItem) items.add(menuItem.getText());
             }
-            assertEquals(List.of("文件或文件夹…", "粘贴文字 / Markdown…", "飞书公开链接…"), items);
+            assertEquals(List.of("文件或文件夹…", "粘贴文字 / Markdown…", "公开链接…"), items);
         } finally {
             panel.dispose();
         }
@@ -798,6 +869,13 @@ public class CourseToolWindowPanelTest extends LightPlatformTestCase {
             assertTrue("timed out", System.nanoTime() < deadline);
             settle();
             Thread.sleep(20);
+        }
+    }
+
+    private static void layoutTree(Container root) {
+        root.doLayout();
+        for (Component child : root.getComponents()) {
+            if (child instanceof Container container) layoutTree(container);
         }
     }
 

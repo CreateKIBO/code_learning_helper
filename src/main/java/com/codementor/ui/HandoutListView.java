@@ -53,6 +53,7 @@ final class HandoutListView extends JPanel {
     };
     private final JBLabel summary = new JBLabel(" ");
     private final JButton importButton = new JButton("导入…");
+    private final JButton memory = new JButton("AI 整理…");
     private final JButton view = new JButton("查看");
     private final JButton refresh = new JButton("刷新");
     private final JButton rebind = new JButton("改归属");
@@ -96,11 +97,12 @@ final class HandoutListView extends JPanel {
         summary.setForeground(JBColor.GRAY);
         top.add(summary, BorderLayout.CENTER);
         JPanel buttons = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(4), JBUI.scale(2)));
-        importButton.setToolTipText("导入课程讲义：文件或文件夹（.md / .txt / .docx / .pptx / .pdf），粘贴文字 / Markdown 或飞书公开链接");
+        importButton.setToolTipText("导入课程讲义：文件或文件夹（.md / .txt / .docx / .pptx / .pdf），粘贴文字 / Markdown 或公开链接");
         refresh.setToolTipText("重新读取原文件或链接，预览后替换");
         rebind.setToolTipText("改为本集、全课通用或指定课节");
         buttons.add(importButton);
         buttons.add(view);
+        buttons.add(memory);
         buttons.add(refresh);
         buttons.add(rebind);
         buttons.add(remove);
@@ -113,7 +115,8 @@ final class HandoutListView extends JPanel {
 
         list.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         list.setCellRenderer(SimpleListCellRenderer.create("", doc -> "《" + doc.title() + "》 · "
-                + HandoutFlow.bindingLabel(course, doc) + " · " + doc.sectionCount() + " 节"));
+                + HandoutFlow.bindingLabel(course, doc) + " · " + doc.sectionCount() + " 节"
+                + (doc.hasMemory() ? " · 有讲义记忆" : "")));
         list.getAccessibleContext().setAccessibleName("这门课的讲义资料");
         list.addListSelectionListener(event -> updateButtons());
         JBScrollPane scroll = new JBScrollPane(list);
@@ -121,6 +124,11 @@ final class HandoutListView extends JPanel {
         add(scroll, BorderLayout.CENTER);
 
         importButton.addActionListener(event -> showImportMenu());
+        memory.addActionListener(event -> {
+            if (flow.organizer.running()) flow.organizer.cancel();
+            else withSelected(doc -> flow.memory(course, doc));
+        });
+        flow.organizer.onChange(this::updateButtons);
         view.addActionListener(event -> viewSelected());
         list.addMouseListener(new MouseAdapter() {
             @Override
@@ -155,7 +163,8 @@ final class HandoutListView extends JPanel {
         paste.addActionListener(event -> {
             if (course != null && !flow.isBusy()) flow.paste(course, null);
         });
-        JMenuItem link = menu.add("飞书公开链接…");
+        JMenuItem link = menu.add("公开链接…");
+        link.setToolTipText("从公开网页、在线文件或飞书文档读取讲义");
         link.addActionListener(event -> {
             if (course != null && !flow.isBusy()) flow.importLink(course, null);
         });
@@ -278,6 +287,10 @@ final class HandoutListView extends JPanel {
     private void updateButtons() {
         DocView doc = list.getSelectedValue();
         importButton.setEnabled(course != null);
+        boolean running = flow.organizer.running();
+        memory.setEnabled(running || doc != null);
+        memory.setText(running ? "取消整理" : doc != null && doc.hasMemory() ? "讲义记忆…" : "AI 整理…");
+        memory.setToolTipText(running ? "取消正在进行的模型请求" : "整理知识点或查看、更新、清除已保存的讲义记忆");
         view.setEnabled(doc != null);
         refresh.setEnabled(doc != null && !doc.isPasted());
         rebind.setEnabled(doc != null);
@@ -304,7 +317,7 @@ final class HandoutListView extends JPanel {
                 .append("<br>归属：").append(StringUtil.escapeXmlEntities(HandoutFlow.bindingLabel(course, doc)))
                 .append("<br>").append(doc.sectionCount()).append(" 节 · 约 ").append(doc.chars()).append(" 字");
         if (doc.isPasted()) html.append("<br>来源：粘贴的文字");
-        else if (doc.isLink()) html.append("<br>来源：飞书公开链接 ").append(StringUtil.escapeXmlEntities(doc.sourceUrl()));
+        else if (doc.isLink()) html.append("<br>来源：公开链接 ").append(StringUtil.escapeXmlEntities(doc.sourceUrl()));
         else html.append("<br>原文件：").append(StringUtil.escapeXmlEntities(doc.sourcePath()));
         return html.append("</body></html>").toString();
     }
@@ -315,6 +328,7 @@ final class HandoutListView extends JPanel {
 
     void dispose() {
         disposed = true;
+        flow.organizer.onChange(() -> {});
         library.removeListener(listener);
         if (loading != null) loading.cancel(false);
         model.removeAll();

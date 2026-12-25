@@ -5,7 +5,6 @@ import com.codementor.course.CourseHandouts;
 import com.codementor.course.CourseHandouts.DocView;
 import com.codementor.course.CourseLibraryCore;
 import com.codementor.course.CourseQuestionMemory;
-import com.codementor.course.handout.FeishuFetcher;
 import com.codementor.course.handout.HandoutException;
 import com.codementor.course.handout.HandoutImporter;
 import com.codementor.course.handout.HandoutLinkException;
@@ -46,24 +45,29 @@ final class HandoutFlow {
     private final CourseLibraryCore library;
     private final Consumer<String> status;
     private final BooleanSupplier disposed;
+    final HandoutOrganizer organizer;
     private boolean busy;
+    private volatile boolean closed;
     private volatile ProgressIndicator active;
     private CompletableFuture<List<Section>> reading;
 
     void dispose() {
+        closed = true;
+        organizer.dispose();
         ProgressIndicator indicator = active;
         if (indicator != null) indicator.cancel();
         if (reading != null) reading.cancel(false);
     }
 
     private boolean expired() {
-        return disposed.getAsBoolean() || project.isDisposed();
+        return closed || disposed.getAsBoolean() || project.isDisposed();
     }
 
     HandoutFlow(Project project, CourseLibraryCore library, Consumer<String> status, BooleanSupplier disposed) {
         this.project = project;
         this.library = library;
         this.status = status;
+        this.organizer = new HandoutOrganizer(project, library.handouts(), status, this::expired);
         this.disposed = disposed;
     }
 
@@ -117,7 +121,7 @@ final class HandoutFlow {
         final List<Path> files;
         int index;
         int imported;
-        final List<String> problems = new ArrayList<>();
+        final List<String> messages = new ArrayList<>();
 
         Batch(CourseView course, @Nullable String lessonId, Binding binding, List<Path> files) {
             this.course = course;
@@ -136,7 +140,7 @@ final class HandoutFlow {
                     indicator -> HandoutImporter.read(file, cancelled(indicator)),
                     this::preview,
                     error -> {
-                        problems.add(file.getFileName() + "：" + message(error));
+                        messages.add(file.getFileName() + "：" + message(error));
                         next();
                     });
         }
@@ -159,16 +163,21 @@ final class HandoutFlow {
             binding = dialog.binding();
             store(library.handouts().add(course.id(), dialog.result(), binding), view -> {
                 imported++;
-                next();
+                if (dialog.organizeAfterSaving()) {
+                    organizer.open(course.id(), view, true, result -> {
+                        messages.add(view.title() + "：" + result);
+                        next();
+                    });
+                } else next();
             }, error -> {
-                problems.add(parsed.title() + "：" + message(error));
+                messages.add(parsed.title() + "：" + message(error));
                 done();
             });
         }
 
         void done() {
             StringBuilder message = new StringBuilder(imported == 0 ? "没有导入讲义。" : "已导入 " + imported + " 份讲义，跟课导师会按问题引用相关章节。");
-            if (!problems.isEmpty()) message.append(" ").append(String.join("；", problems));
+            if (!messages.isEmpty()) message.append(" ").append(String.join("；", messages));
             finish(message.toString());
         }
     }
@@ -190,15 +199,22 @@ final class HandoutFlow {
                 return;
             }
             store(library.handouts().add(course.id(), dialog.result(), dialog.binding()),
-                    view -> finish("已导入讲义《" + view.title() + "》。"), this::fail);
+                    view -> afterSave(course, view, dialog, "已导入"), this::fail);
         }, this::fail);
     }
 
-    /**
-     * 「从飞书公开链接导入」: fetches a public Feishu page as an anonymous visitor, previews it like a file and
-     * stores only the extracted sections and the canonical link. When the page cannot be read, offers pasting
-     * or importing an exported file instead.
-     */
+    void memory(CourseView course, DocView doc) {
+        if (busy || expired()) return;
+        busy = true;
+        organizer.open(course.id(), doc, false, this::finish);
+    }
+
+    private void afterSave(CourseView course, DocView view, HandoutImportDialog dialog, String verb) {
+        String saved = verb + "讲义《" + view.title() + "》。";
+        if (!dialog.organizeAfterSaving()) finish(saved);
+        else organizer.open(course.id(), view, true, result -> finish(saved + result));
+    }
+
     void importLink(CourseView course, @Nullable String lessonId) {
         if (busy) return;
         HandoutLinkDialog input = new HandoutLinkDialog(project);
@@ -206,7 +222,7 @@ final class HandoutFlow {
         URI link = input.link();
         if (link == null) return;
         busy = true;
-        background("正在读取飞书公开文档…", indicator -> HandoutImporter.readLink(link, new FeishuFetcher(), cancelled(indicator)),
+        background("正在读取公开讲义…", indicator -> HandoutImporter.readPublicLink(link, cancelled(indicator)),
                 parsed -> {
                     Binding initial = lessonId == null ? Binding.course() : Binding.lessons(List.of(lessonId));
                     HandoutImportDialog dialog = new HandoutImportDialog(project, parsed, course, lessonId, initial,
@@ -216,7 +232,7 @@ final class HandoutFlow {
                         return;
                     }
                     store(library.handouts().add(course.id(), dialog.result(), dialog.binding()),
-                            view -> finish("已导入讲义《" + view.title() + "》。"), this::fail);
+                            view -> afterSave(course, view, dialog, "已导入"), this::fail);
                 },
                 error -> linkFailed(course, lessonId, error, null));
     }
@@ -236,7 +252,7 @@ final class HandoutFlow {
             return;
         }
         status.accept(reason);
-        int choice = Messages.showDialog(project, reason + kept, "无法读取飞书链接",
+        int choice = Messages.showDialog(project, reason + kept, "无法读取讲义链接",
                 new String[]{"改为粘贴文字…", "导入导出的文件…", "关闭"}, 0, Messages.getInformationIcon());
         if (choice == 0) paste(course, lessonId);
         else if (choice == 1) importFiles(course, lessonId);
@@ -295,7 +311,7 @@ final class HandoutFlow {
         busy = true;
         reading = library.handouts().sections(course.id(), doc.docKey());
         background("正在重新读取《" + doc.title() + "》…",
-                indicator -> HandoutImporter.readLink(link, new FeishuFetcher(), cancelled(indicator)),
+                indicator -> HandoutImporter.readPublicLink(link, cancelled(indicator)),
                 parsed -> confirmRefresh(course, doc, reading, parsed),
                 error -> linkFailed(course, null, error, doc.title()));
     }
@@ -310,13 +326,13 @@ final class HandoutFlow {
             }
             Parsed renamed = parsed.withTitle(doc.title());
             HandoutImportDialog dialog = new HandoutImportDialog(project, renamed, null, null, doc.binding(), null,
-                    changes, false, "更新讲义");
+                    changes + (doc.hasMemory() ? " 正文变化后，旧的讲义记忆会被清除。" : ""), false, "更新讲义");
             if (!dialog.showAndGet()) {
                 finish("讲义没有更新。");
                 return;
             }
             store(library.handouts().replace(course.id(), doc.docKey(), dialog.result()),
-                    view -> finish("已更新讲义《" + view.title() + "》，相关课节的旧练习报告需要重新检查。"), this::fail);
+                    view -> afterSave(course, view, dialog, "已更新"), this::fail);
         }));
     }
 

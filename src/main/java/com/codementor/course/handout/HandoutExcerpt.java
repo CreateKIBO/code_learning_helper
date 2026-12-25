@@ -6,7 +6,12 @@ package com.codementor.course.handout;
  * neighbouring step added for context.
  */
 public record HandoutExcerpt(String docKey, String sectionId, String docTitle, String locator, String heading,
-                             int order, String text, boolean hit) {
+                             int order, String text, boolean hit, boolean generated) {
+    public HandoutExcerpt(String docKey, String sectionId, String docTitle, String locator, String heading,
+                          int order, String text, boolean hit) {
+        this(docKey, sectionId, docTitle, locator, heading, order, text, hit, false);
+    }
+
     /** 「《第3章 数组》第 5 页」. */
     public String source() {
         return "《" + docTitle + "》" + locator;

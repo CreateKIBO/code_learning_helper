@@ -11,6 +11,8 @@ import com.google.gson.JsonObject;
 import com.codementor.settings.CodeMentorSettings;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import com.codementor.course.handout.HandoutMemory;
+import com.codementor.course.handout.HandoutImporter;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -39,6 +41,38 @@ class ZhiPuModelClientReviewTest {
     @AfterEach
     void stopServer() {
         if (server != null) server.stop(0);
+    }
+
+    @Test
+    void handoutOrganizationUsesPreviewPayloadAndHonorsRevokedConsentBeforeRetry() throws Exception {
+        List<String> bodies = new CopyOnWriteArrayList<>();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/chat", exchange -> {
+            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            respond(exchange, successResponse(bodies.size() == 1
+                    ? "{\"points\":[{\"section\":1,\"concept\":\"数组\",\"note\":\"检查范围\",\"quote\":\"数组下标\"}]}"
+                    : "{\"points\":[]}"));
+        });
+        server.start();
+        var config = new ModelRequestConfig("http://127.0.0.1:" + server.getAddress().getPort() + "/chat",
+                "test-model", CodeMentorSettings.TeachingLevel.JAVAWEB, ModelRequestConfig.CURRENT_PROMPT_SCHEMA);
+        var client = new ZhiPuModelClient(HttpClient.newHttpClient(), () -> "test-key");
+        try {
+            var request = HandoutMemory.prepare(HandoutImporter.paste("课件", "数组下标从零开始。").sections());
+            var result = new java.util.concurrent.CompletableFuture<List<HandoutMemory.Point>>();
+            client.organizeHandout(config, request, "handout-1", () -> true, result::complete,
+                    error -> result.completeExceptionally(new AssertionError(error)));
+            assertEquals("数组", result.get(5, TimeUnit.SECONDS).get(0).concept());
+            var messages = com.google.gson.JsonParser.parseString(bodies.get(0)).getAsJsonObject().getAsJsonArray("messages");
+            assertEquals(request.data(), messages.get(1).getAsJsonObject().get("content").getAsString());
+            var failure = new java.util.concurrent.CompletableFuture<String>();
+            client.organizeHandout(config, request, "handout-2", () -> bodies.size() == 1,
+                    points -> failure.complete("unexpected"), failure::complete);
+            assertTrue(failure.get(5, TimeUnit.SECONDS).contains("授权"));
+            assertEquals(2, bodies.size());
+        } finally {
+            client.shutdown();
+        }
     }
 
     @Test

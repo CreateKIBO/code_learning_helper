@@ -7,6 +7,7 @@ import com.codementor.course.handout.HandoutImporter;
 import com.codementor.course.handout.HandoutKeys;
 import com.codementor.course.handout.HandoutModels.Binding;
 import com.codementor.course.handout.HandoutRecall;
+import com.codementor.course.handout.HandoutMemory;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.junit.jupiter.api.AfterEach;
@@ -168,6 +169,61 @@ class CourseHandoutsTest {
                     com.codementor.course.handout.HandoutModels.parserVersion(format), format);
         }
         assertTrue(errors.isEmpty(), errors.toString());
+    }
+
+    @Test
+    void confirmedNotesReopenAndAreNotTeacherEvidenceOrPersonalMemory() throws Exception {
+        CourseLibraryCore core = open();
+        var course = core.importCourse(CourseLibraryCoreTest.course(CourseLibraryCoreTest.VIDEO, "Java",
+                CourseLibraryCoreTest.VIDEO, CourseLibraryCoreTest.OTHER));
+        String id = course.id();
+        String lesson = course.lessons().get(0).id();
+        var material = HandoutImporter.paste("循环", "数组下标从零开始。");
+        var doc = await(core.handouts().add(id, material, Binding.lessons(List.of(lesson))));
+        var notes = List.of(new HandoutMemory.Point(1, "遍历边界", "避免越界错误", "数组下标从零开始"));
+        var updated = await(core.handouts().saveMemory(id, doc, notes));
+        assertTrue(updated.hasMemory());
+        assertThrows(ExecutionException.class, () -> await(core.handouts().saveMemory(id, doc, List.of())));
+        core.flush().get(5, TimeUnit.SECONDS);
+        var storage = open().handouts();
+        var read = await(storage.studyMaterial(id, updated));
+        assertEquals(notes, read.points());
+        assertEquals(material.contentHash(), HandoutKeys.contentHash(read.sections()));
+        var hits = await(storage.recall(id, lesson, "越界错误", ""));
+        assertTrue(hits.stream().anyMatch(HandoutExcerpt::generated));
+        var request = CourseTutor.request(Task.QUESTION, new CourseTutor.Material("循环", "", "", List.of(), "",
+                null, hits), null, "越界错误");
+        var json = JsonParser.parseString(request.data()).getAsJsonObject();
+        assertTrue(json.has("handout_memory"));
+        assertFalse(json.has("handouts"));
+        assertFalse(json.has("learner_memory"));
+        assertFalse(request.material().contains("避免越界错误"));
+        assertTrue(await(storage.recall(id, course.lessons().get(1).id(), "越界错误", "")).isEmpty());
+        var cleared = await(storage.saveMemory(id, updated, List.of()));
+        assertFalse(cleared.hasMemory());
+        assertTrue(await(storage.studyMaterial(id, cleared)).points().isEmpty());
+        assertEquals(material.contentHash(), HandoutKeys.contentHash(await(storage.sections(id, doc.docKey()))));
+    }
+
+    @Test
+    void changedSourceInvalidatesNotesAndLateModelRepliesCannotRecreateThem() throws Exception {
+        var core = open();
+        String id = core.importCourse(CourseLibraryCoreTest.course(CourseLibraryCoreTest.VIDEO, "Java",
+                CourseLibraryCoreTest.VIDEO)).id();
+        var storage = core.handouts();
+        var source = HandoutImporter.paste("集合", "遍历集合的第一种方法。");
+        var doc = await(storage.add(id, source, Binding.course()));
+        var notes = List.of(new HandoutMemory.Point(1, "集合", "使用迭代器", "遍历集合"));
+        var updated = await(storage.saveMemory(id, doc, notes));
+        var same = await(storage.replace(id, doc.docKey(), source));
+        assertTrue(same.hasMemory());
+        var changed = await(storage.replace(id, doc.docKey(), HandoutImporter.paste("新讲义", "数组基础")));
+        assertFalse(changed.hasMemory());
+        assertTrue(await(storage.studyMaterial(id, changed)).points().isEmpty());
+        assertThrows(ExecutionException.class, () -> await(storage.saveMemory(id, updated, notes)));
+        assertThrows(ExecutionException.class, () -> await(storage.saveMemory(id, changed, notes)));
+        await(storage.remove(id, doc.docKey()));
+        assertThrows(ExecutionException.class, () -> await(storage.saveMemory(id, changed, List.of())));
     }
 
     @Test

@@ -59,7 +59,7 @@ public final class HandoutModels {
     public static final class DocEntry {
         public String docKey = "";
         public String title = "";
-        /** {@code md}, {@code txt}, {@code docx}, {@code pptx}, {@code pdf}, {@code feishu} or {@code paste}. */
+        /** {@code md}, {@code txt}, {@code docx}, {@code pptx}, {@code pdf}, {@code html}, {@code feishu} or {@code paste}. */
         public String format = "";
         /**
          * {@code file}, {@code paste} or {@code link}. Missing in indexes written before links existed; then it is
@@ -68,7 +68,7 @@ public final class HandoutModels {
         public String sourceKind = "";
         /** Where the file was imported from; empty for pasted text and links. The file itself is never copied. */
         public String sourcePath = "";
-        /** For links only: the public canonical address (https, no query or fragment), used to refresh. */
+        /** For links only: the public canonical address (HTTPS, only permitted content identifiers), used to refresh. */
         public String sourceUrl = "";
         public long sourceModified;
         public long sourceSize;
@@ -83,8 +83,8 @@ public final class HandoutModels {
         public long importedAt;
         public long refreshedAt;
         /**
-         * Reserved in P1 and never written. Learning points are made per lesson, not per document, and are kept
-         * in {@code <courseKey>/handout-points.json} instead; the field stays so older indexes read unchanged.
+         * Hash of separately confirmed AI notes. Empty for an original-only handout. Learning points are made
+         * per lesson, not per document, and are kept in {@code <courseKey>/handout-points.json} instead.
          */
         public String pointsHash = "";
 
@@ -162,6 +162,7 @@ public final class HandoutModels {
         public String contentHash = "";
         public int parserVersion = PARSER_VERSION;
         public List<Section> sections = new ArrayList<>();
+        public List<HandoutMemory.Point> points = List.of();
 
         public void normalize() {
             if (docTitle == null) docTitle = "";
@@ -170,11 +171,13 @@ public final class HandoutModels {
             if (sections == null) sections = new ArrayList<>();
             sections.removeIf(section -> section == null || section.text == null);
             sections.forEach(Section::normalize);
+            if (!HandoutMemory.matches(points, sections)) points = List.of();
         }
 
         public int chars() {
             int n = 0;
             for (Section section : sections) n += section.chars();
+            for (var point : points) n += point.concept().length() + point.note().length() + point.quote().length();
             return n;
         }
     }

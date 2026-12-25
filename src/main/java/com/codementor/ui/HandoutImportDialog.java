@@ -26,6 +26,7 @@ import javax.swing.Action;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.ListSelectionModel;
@@ -46,6 +47,9 @@ final class HandoutImportDialog extends DialogWrapper {
     static final int SKIP_EXIT_CODE = NEXT_USER_EXIT_CODE;
 
     private final Parsed parsed;
+    private final JCheckBox organize = new JCheckBox("保存后用 AI 整理为讲义记忆（发送前预览）");
+
+    boolean organizeAfterSaving() { return organize.isSelected(); }
     private final JBTextField title = new JBTextField();
     private final @Nullable BindingChooser binding;
     private final boolean skippable;
@@ -111,7 +115,11 @@ final class HandoutImportDialog extends DialogWrapper {
         root.add(header, BorderLayout.NORTH);
 
         root.add(previewPanel(parsed.sections()), BorderLayout.CENTER);
-        if (binding != null) root.add(binding, BorderLayout.SOUTH);
+        JPanel footer = new JPanel(new BorderLayout());
+        if (binding != null) footer.add(binding, BorderLayout.CENTER);
+        organize.setToolTipText("可稍后从讲义列表整理。取消整理或模型服务不可用时，原讲义仍会保存。");
+        footer.add(organize, BorderLayout.SOUTH);
+        root.add(footer, BorderLayout.SOUTH);
         root.setPreferredSize(JBUI.size(780, 500));
         return root;
     }
@@ -171,6 +179,7 @@ final class HandoutImportDialog extends DialogWrapper {
             case "txt" -> "文本";
             case "pdf" -> "PDF 文档";
             case "feishu" -> "飞书公开文档";
+            case "html" -> "公开网页";
             default -> "粘贴的文字";
         };
         return format + " · 识别出 " + parsed.sections().size() + " 节 · " + parsed.codeBlocks() + " 个代码块 · 约 "
