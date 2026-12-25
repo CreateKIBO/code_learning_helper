@@ -1,12 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [2.0.0] - 2026-12-25
 
-- 新增本机「导出学习资料」：可将双层学习者记忆、课程笔记、本集学习重点、已确认讲义记忆和薄弱点导出为 JSON（schemaVersion 1）和/或适配 Obsidian 的 Markdown。默认不附带代码位置，不联网，也不改变原有「导出复习清单」。
-- 补齐 Python、Go、C、C++ 跟课离线回归语料，并默认排除 `secrets.*` 与 `credentials.*`。
-- Plugin Verifier 在 IDEA 版本线之外抽样检查 PyCharm、GoLand 与 CLion。这些 IDE 不捆绑 Java 插件，校验时只忽略可选 Java PSI 的已知未解析引用。
+- 跟课助手、浮动播放器和讲义可安装到 IntelliJ IDEA、PyCharm、GoLand 与 CLion。跟课提问可附带 Python、Go、C、C++ 的选区或光标所在函数，以及 XML、YAML、properties、Gradle、TOML、JSON 配置文件片段。Java 代码导师、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。
+- 可按课节生成本集学习重点。播放到课节结束时自动标记已看。
 - 支持从公开 HTTPS 网页和文件链接读取单篇讲义。可识别飞书知识库目录并提示改用具体文档。
 - 新增可选的 AI 讲义记忆。发送前预览，核对引文后保存。可重新整理、清除并在跟课时按需检索。本集学习重点仍按课节单独生成和保存。
+- 新增本机「导出学习资料」：可将双层学习者记忆、课程笔记、本集学习重点、已确认讲义记忆和薄弱点导出为 JSON（schemaVersion 1）和/或适配 Obsidian 的 Markdown。默认不附带代码位置，不联网，也不改变原有「导出复习清单」。
+- 补齐 Python、Go、C、C++ 跟课离线回归语料，并默认排除 `secrets.*` 与 `credentials.*`。Plugin Verifier 在 IDEA 版本线之外抽样检查 PyCharm、GoLand 与 CLion。
+- 插件 ID 改为 `io.github.createkibo.codementor`。从旧版 `1.x` 本地 ZIP（插件 ID `com.codementor`）升级到 `2.0.0` 时，需先卸载旧插件再安装新包。本机课程、笔记、记忆、设置与 API Key 会自动保留，因为 Java 包名、`codeMentor.xml`、PasswordSafe 服务名 `CodeMentor` 和 `codementor/` 数据目录均未改动。
 
 ## [1.8.0] - 2026-12-12
 

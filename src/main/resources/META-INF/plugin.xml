@@ -1,8 +1,8 @@
 <idea-plugin>
     <!-- ============ 插件元信息 ============ -->
-    <id>com.codementor</id>
+    <id>io.github.createkibo.codementor</id>
     <name>CodeMentor</name>
-    <vendor url="https://github.com/CreateKIBO/code_learning_helper">Kibo</vendor>
+    <vendor email="1362281442@qq.com" url="https://github.com/CreateKIBO/code_learning_helper">Kibo</vendor>
 
     <!-- ============ 兼容的 IDE 范围 ============ -->
     <!-- 安装范围由 gradle.properties 指定。 -->
@@ -10,20 +10,13 @@
 
     <!-- ============ 描述 ============ -->
     <description><![CDATA[
-        CodeMentor is a personal Java / JavaWeb learning plugin for IntelliJ IDEA with an inline code coach and a floating course player.
-        <h3>CodeMentor · IntelliJ IDEA Java 学习助手</h3>
-        <p>面向个人学习者的 IDEA 插件：一边在编辑器里读懂和改进 Java / JavaWeb 代码，一边在悬浮窗里看课、记笔记、写练习。</p>
-        <ul>
-            <li><b>代码评审（Alt+M）与代码解释（Alt+Shift+M）</b>：选中代码或把光标放在方法内即可使用，支持逐段讲解、代码定位、追问、改后原地验证以及「下一步怎么写」。</li>
-            <li><b>可选项目画像</b>：经授权后在本机扫描项目 Java 类与方法签名（不含方法体），讲解时自动结合项目自己的分层和写法，可随时查看或删除。</li>
-            <li><b>跟课助手与独立浮动播放器</b>：支持 B 站视频/合集和本地视频文件夹，跨项目共享观看进度、笔记、字幕与问答；播放器支持纯净模式、置顶、可手动调节的失焦透明度与内置笔记栏。</li>
-            <li><b>也可装进 PyCharm、GoLand、CLion</b>：跟课助手、浮动播放器和讲义在这些 IDE 中同样可用，跟课提问可附带 Python、Go、C、C++ 的选区或光标所在函数；代码导师、绑定练习和检查练习仍只支持 IntelliJ IDEA 中的 Java。</li>
-            <li><b>跟课问答与讲义</b>：用聊天气泡回顾问答，按课程整理重复提问。支持导入 Markdown、TXT、DOCX、PPTX、文字版 PDF、粘贴内容和公开网页或文件链接。可按课节生成本集学习重点；也可选用 AI 整理讲义记忆，核对引文后保存，按问题在本机检索章节、代码与知识点。</li>
-            <li><b>双层学习者记忆</b>：代码导师和跟课助手共享卡点摘要，代码位置按项目保存在本机。可查看、标记掌握、删除卡点或关闭摘要附带。</li>
-            <li><b>隐私可控</b>：仅在主动触发（或手动开启保存触发）时向你配置的模型地址发送脱敏后的代码上下文，首次发送前提供完整预览。</li>
-        </ul>
-        <p><a href="https://github.com/CreateKIBO/code_learning_helper/blob/main/PRIVACY.md">隐私说明</a> ·
-        <a href="https://github.com/CreateKIBO/code_learning_helper/blob/main/docs/INSTALL.md">安装与数据清理</a></p>
+        <p>CodeMentor is a local learning plugin for IntelliJ IDEA, PyCharm, GoLand, and CLion. The floating course player works without an AI model: import a Bilibili course or a local video folder, watch in a separate window, and keep timestamped notes. Course progress, notes, subtitles, and questions stay on this machine and are shared across projects.</p>
+        <p>In IntelliJ IDEA, the Java code mentor can explain, review, and verify the current method or selection. It does not rewrite your project. Course questions can attach the current Java, Python, Go, C, or C++ selection or function, or a selected XML, YAML, properties, Gradle, TOML, or JSON snippet. Handouts can be imported from Markdown, text, DOCX, PPTX, text-based PDF, pasted text, or a public HTTPS page or file. You can generate lesson study points, and optionally save AI handout notes after checking the source quotes. Learner memory keeps code-free sticking-point summaries, with project code locations stored only on this machine. Study data can be exported locally as JSON or Markdown. AI features send masked context only to the model endpoint you configure, after a preview on the first request to that endpoint.</p>
+        <h3>CodeMentor · 跟课播放器与多 IDE 学习助手</h3>
+        <p>浮动跟课播放器无需配置 AI 即可使用。跟课助手、讲义和播放器可在 IntelliJ IDEA、PyCharm、GoLand、CLion 中使用；Java 代码导师、绑定练习和检查练习仅在 IntelliJ IDEA 中提供。支持本集学习重点、可选 AI 讲义记忆、双层学习者记忆，以及本机 JSON / Markdown 导出。课程、笔记、记忆、设置和 API Key 保存在本机。</p>
+        <p><a href="https://github.com/CreateKIBO/code_learning_helper/blob/main/PRIVACY.md">Privacy</a> ·
+        <a href="https://github.com/CreateKIBO/code_learning_helper/blob/main/docs/INSTALL.md">Install</a> ·
+        <a href="https://github.com/CreateKIBO/code_learning_helper/blob/main/README.en.md">English README</a></p>
     ]]></description>
 
     <!-- ============ 依赖的内置插件 ============ -->

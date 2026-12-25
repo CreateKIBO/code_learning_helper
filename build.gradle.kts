@@ -71,12 +71,13 @@ intellijPlatform {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
         changeNotes = """
-            <h3>${providers.gradleProperty("pluginVersion").get()} — 2026-12-12</h3>
+            <h3>2.0.0 — 2026-12-25</h3>
             <ul>
-                <li>Follow course Q&amp;A in chat bubbles and revisit recurring questions across lessons.</li>
-                <li>Import Markdown, text, DOCX, PPTX, text-based PDF, pasted notes or public web pages and files. Optionally review AI-generated study notes alongside their source quotes before saving.</li>
-                <li>Code reviews and course practice now share learning summaries. Code locations stay local to each project. View or clear both layers from the tool window.</li>
-                <li>Improved narrow sidebar layouts, Chinese PDF extraction and cancellation of background imports.</li>
+                <li>The course assistant, floating player, and handouts now run in IntelliJ IDEA, PyCharm, GoLand, and CLion. Course questions can attach a Python, Go, C, or C++ selection or the function at the caret, plus XML, YAML, properties, Gradle, TOML, and JSON snippets.</li>
+                <li>Generate lesson study points from the bound handouts. Playing a lesson through to the end marks it watched.</li>
+                <li>Import a single public HTTPS page or file, including public Feishu documents. Optional AI handout notes are previewed first and saved only after the source quotes are checked.</li>
+                <li>Export learner memory, course notes, study points, confirmed handout notes, and weak points as local JSON or Markdown.</li>
+                <li>The plugin ID is now io.github.createkibo.codementor. If you installed a 1.x ZIP whose ID was com.codementor, uninstall that build, then install 2.0.0. Courses, notes, learner memory, settings, and the API Key stay in the same local folders.</li>
             </ul>
         """.trimIndent()
 
@@ -111,6 +112,21 @@ intellijPlatform {
             }
         }
     }
+
+    publishing {
+        token = providers.environmentVariable("PUBLISH_TOKEN")
+    }
+
+    // Sign only when both values are present. Missing variables must not fail local or CI builds.
+    val certificateChain = providers.environmentVariable("CERTIFICATE_CHAIN").orNull
+    val privateKey = providers.environmentVariable("PRIVATE_KEY").orNull
+    if (!certificateChain.isNullOrBlank() && !privateKey.isNullOrBlank()) {
+        signing {
+            this.certificateChain = certificateChain
+            this.privateKey = privateKey
+            providers.environmentVariable("PRIVATE_KEY_PASSWORD").orNull?.let { password = it }
+        }
+    }
 }
 
 tasks {
@@ -135,5 +151,11 @@ tasks {
 
     test {
         useJUnitPlatform()
+    }
+
+    named<Zip>("buildPlugin") {
+        archiveFileName.set(providers.gradleProperty("pluginName").map { name ->
+            "$name-${project.version}.zip"
+        })
     }
 }
