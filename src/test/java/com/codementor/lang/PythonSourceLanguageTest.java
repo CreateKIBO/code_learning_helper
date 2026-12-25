@@ -133,6 +133,7 @@ class PythonSourceLanguageTest {
         assertTrue(instructions.contains("不要把它当成 Java 代码"));
         assertFalse(instructions.contains("Java 入门导师"));
         assertFalse(instructions.contains("Java 知识点"));
+        assertFalse(instructions.contains("IDEA"));
     }
 
     @Test

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- 补齐 Python、Go、C、C++ 跟课离线回归语料，并默认排除 `secrets.*` 与 `credentials.*`。
+- Plugin Verifier 在 IDEA 版本线之外抽样检查 PyCharm、GoLand 与 CLion。这些 IDE 不捆绑 Java 插件，校验时只忽略可选 Java PSI 的已知未解析引用。
 - 支持从公开 HTTPS 网页和文件链接读取单篇讲义。可识别飞书知识库目录并提示改用具体文档。
 - 新增可选的 AI 讲义记忆。发送前预览，核对引文后保存。可重新整理、清除并在跟课时按需检索。本集学习重点仍按课节单独生成和保存。
 

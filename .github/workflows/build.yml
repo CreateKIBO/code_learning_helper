@@ -73,6 +73,14 @@ jobs:
           - "IU:2026.2"
           - "IU:2026.3"
           - "IU:2026.3.0.1"
+          # PyCharm Community exists as PC only before 2025.3; later PyCharm is the unified PY product.
+          # These IDEs do not bundle com.intellij.java; verifyPlugin ignores only those optional Java PSI refs.
+          - "PC:2024.1"
+          - "PY:2026.3"
+          - "GO:2024.1"
+          - "GO:2026.3"
+          - "CL:2024.1"
+          - "CL:2026.3"
     steps:
       - uses: actions/checkout@v4
       - name: Verify Gradle Wrapper launcher

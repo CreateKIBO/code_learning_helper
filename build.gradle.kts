@@ -39,7 +39,8 @@ dependencies {
 
         // 编译和测试时使用 Java 插件（PsiMethod / PsiClass 等 Java PSI）。运行时它在 plugin.xml 中是可选依赖：
         // IntelliJ IDEA 加载代码导师，PyCharm、GoLand、CLion 只加载跟课助手。
-        // 可用 -PverificationIde=PC:<版本>、GO:<版本>、CL:<版本> 分别校验 PyCharm、GoLand、CLion。
+        // 可用 -PverificationIde=PC:<版本>（2025.3 前的 PyCharm Community）、PY:<版本>（统一版 PyCharm）、
+        // GO:<版本>、CL:<版本> 分别校验 PyCharm、GoLand、CLion。
         bundledPlugin("com.intellij.java")
 
         // IntelliJ Platform 测试框架
@@ -91,14 +92,20 @@ intellijPlatform {
             VerifyPluginTask.FailureLevel.COMPATIBILITY_PROBLEMS,
             VerifyPluginTask.FailureLevel.INVALID_PLUGIN,
         )
+        val target = providers.gradleProperty("verificationIde").orNull
+        val product = target?.substringBefore(':')
+        // IDEA ships com.intellij.java, so keep the strict Java PSI check there.
+        // Other JetBrains IDEs do not, and the verifier still flags the optional Java classes.
+        if (product != null && product !in setOf("IC", "IU")) {
+            ignoredProblemsFile = file("gradle/plugin-verifier-optional-java.txt")
+        }
         ides {
             val localIde = providers.gradleProperty("verificationIdePath").orNull
-            val target = providers.gradleProperty("verificationIde").orNull
             when {
                 localIde != null -> local(file(localIde))
                 target != null -> {
-                    val (product, release) = target.split(':', limit = 2)
-                    create(product, release)
+                    val release = target.substringAfter(':', missingDelimiterValue = "")
+                    create(product!!, release)
                 }
                 else -> current()
             }

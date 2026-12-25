@@ -116,7 +116,7 @@ CodeMentor 将 **Java 代码辅导** 与 **课程跟学工具** 整合到 Intell
 | **浮动播放器** | Windows x64 默认使用内置 WebView2；macOS / Linux 或 WebView2 不可用时自动回退至 IDEA 内置 JCEF 或系统浏览器 |
 | **AI 模型（可选）** | 任意 OpenAI 兼容的 Chat Completions 接口与 API Key（仅 AI 辅导与问答需要） |
 
-各版本线的 Plugin Verifier 二进制兼容性检查由 GitHub Actions 矩阵跟踪。可在 IDEA 的 **Help → About** 查看自己的构建号。[JetBrains 构建号对照表](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)
+各版本线的 Plugin Verifier 二进制兼容性检查由 GitHub Actions 矩阵跟踪，并抽样覆盖 PyCharm、GoLand 与 CLion。可在 IDEA 的 **Help → About** 查看自己的构建号。[JetBrains 构建号对照表](https://plugins.jetbrains.com/docs/intellij/build-number-ranges.html)
 
 ### 安装插件
 
@@ -146,7 +146,7 @@ CodeMentor 将 **Java 代码辅导** 与 **课程跟学工具** 整合到 Intell
 CodeMentor 不包含账号系统、遥测埋点或代码中转服务器，所有 AI 请求均由本机直接发往你配置的模型接口。
 
 - **先预览再授权**：每个项目首次向某个接口地址发送请求时，会弹出脱敏后的发送预览，确认后才发送；更换接口地址自动重新确认。
-- **自动过滤与脱敏**：默认排除 `.env`、常见私钥/证书、构建目录及项目外文件，发送前尽力遮盖常见密钥、Token 与连接串凭据（也支持在设置页追加自定义 glob 规则）。
+- **自动过滤与脱敏**：默认排除 `.env`、`secrets.*`、`credentials.*`、常见私钥/证书、构建目录及项目外文件，发送前尽力遮盖常见密钥、Token 与连接串凭据（也支持在设置页追加自定义 glob 规则）。
 - **本机数据存储（关闭 IDE 漫游）**：
 
 | 数据项 | 本地位置 |
@@ -183,11 +183,15 @@ chmod +x ./gradlew
 ./gradlew clean test verifyPluginStructure buildPlugin
 ```
 
-GitHub Actions 用 Plugin Verifier 分别检查各 IDEA 功能版本线。也可以指定单个目标复查。
+GitHub Actions 用 Plugin Verifier 分别检查各 IDEA 功能版本线，并抽样检查 PyCharm、GoLand 与 CLion。也可以指定单个目标复查。
 
 ```powershell
 .\gradlew.bat verifyPlugin '-PverificationIde=IC:2023.1'
 .\gradlew.bat verifyPlugin '-PverificationIde=IU:2026.3'
+.\gradlew.bat verifyPlugin '-PverificationIde=PC:2024.1'
+.\gradlew.bat verifyPlugin '-PverificationIde=PY:2026.3'
+.\gradlew.bat verifyPlugin '-PverificationIde=GO:2024.1'
+.\gradlew.bat verifyPlugin '-PverificationIde=CL:2024.1'
 ```
 
 已有目标 IDE 时，可用 `-PverificationIdePath=<IDEA 安装目录>` 验证本机安装。

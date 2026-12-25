@@ -175,7 +175,8 @@ public final class HandoutRecall {
 
     /** Masked like every other learner material sent to a model, and never carrying the data boundary. */
     public static String clean(String text) {
-        return PrivacyFilter.mask(text == null ? "" : text).replace(DATA_BOUNDARY, "CODEMENTOR_DATA_REMOVED");
+        // maskSourceCode also covers C/C++ #define secrets that a handout snippet may quote.
+        return PrivacyFilter.maskSourceCode(text == null ? "" : text).replace(DATA_BOUNDARY, "CODEMENTOR_DATA_REMOVED");
     }
 
     /** Terms as {@link TextTokens#tokens}: English words, camel-case parts and Chinese character pairs. */

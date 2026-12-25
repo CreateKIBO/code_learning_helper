@@ -134,6 +134,15 @@ class CodeSourceLanguageTest {
         assertTrue(PrivacyFilter.maskSourceCode("apiKey := os.Getenv(\"KEY\")").contains("os.Getenv(\"KEY\")"));
         // #define is only handled for attached source code.
         assertEquals("#define DB_PASSWORD \"hunter2pass\"", PrivacyFilter.mask("#define DB_PASSWORD \"hunter2pass\""));
+        // The request builder remasks attached C/C++ source, so a raw #define cannot leak through CourseTutor.
+        var unmaskedDefine = new com.codementor.review.ReviewContext(
+                "db.h", "db.h", "#define API_KEY \"c-raw-api-key\"",
+                "文件：db.h（C）\n#define API_KEY \"c-raw-api-key\"", false, 1L, "f", -1, -1);
+        var leaked = CourseTutor.request(Task.QUESTION, MATERIAL, unmaskedDefine, SourceLanguages.C, "这个宏是什么");
+        assertFalse(leaked.data().contains("c-raw-api-key"), leaked.data());
+        assertFalse(leaked.code().contains("c-raw-api-key"), leaked.code());
+        assertTrue(CourseTutor.instructions(leaked).startsWith("你是 JetBrains IDE 里的中文 C 入门导师。"));
+        assertFalse(CourseTutor.instructions(leaked).contains("IDEA"));
 
         var attached = CodeSourceLanguage.attachC(CPP, 0, CPP.indexOf('\n'), 0, true);
         var context = CodeSourceLanguage.context("db.h", true, SourceLanguages.CPP, attached, 1L);
@@ -147,21 +156,28 @@ class CodeSourceLanguageTest {
         assertTrue(go.contains("一个 Go 知识点"));
         assertTrue(go.contains("按 Go 的语法和惯用写法讲解，不要把它当成 Java 或 Python 代码"));
         assertFalse(go.contains("Java 入门导师"));
+        assertFalse(go.contains("IDEA"));
 
         String c = CourseTutor.instructions(Task.QUESTION, "C");
         assertTrue(c.startsWith("你是 JetBrains IDE 里的中文 C 入门导师。"));
         assertTrue(c.contains("不要把它当成 Java、Python 或 C++ 代码"));
         assertTrue(c.contains("不要用 C++ 的类、引用、模板或标准库来解释"));
+        assertFalse(c.contains("IDEA"));
+        assertFalse(c.contains("Java 入门导师"));
 
         String cpp = CourseTutor.instructions(Task.QUESTION, "C++");
         assertTrue(cpp.startsWith("你是 JetBrains IDE 里的中文 C++ 入门导师。"));
         assertTrue(cpp.contains("一个 C++ 知识点"));
         assertTrue(cpp.contains("不要把它当成 Java、Python 或纯 C 代码"));
+        assertFalse(cpp.contains("IDEA"));
+        assertFalse(cpp.contains("Java 入门导师"));
 
         // Python keeps its paragraph word for word.
         String python = CourseTutor.instructions(Task.QUESTION, "Python");
         assertTrue(python.endsWith("按 Python 的语法、缩进和惯用写法讲解，不要把它当成 Java 代码，"
                 + "不要套用 Java 的类型、语法或类库，也不要编造片段里没有的变量、函数或模块。\n"));
+        assertFalse(python.contains("IDEA"));
+        assertFalse(python.contains("Java 入门导师"));
         // Without code, the Java tutor stays.
         assertTrue(CourseTutor.instructions(Task.QUESTION).startsWith("你是 IDEA 里的中文 Java 入门导师。"));
     }

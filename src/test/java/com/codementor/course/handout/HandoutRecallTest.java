@@ -138,6 +138,17 @@ class HandoutRecallTest {
     }
 
     @Test
+    void cDefineSecretsInHandoutsAreMasked() throws HandoutException {
+        var doc = source("h" + "6".repeat(32), "宏", Binding.course(), sections("f",
+                "#define API_KEY \"handout-define-secret\"\nint ready(void) { return 1; }"));
+        List<HandoutExcerpt> excerpts = HandoutRecall.recall(List.of(doc), "L1", "API_KEY 宏", "");
+        assertFalse(excerpts.isEmpty());
+        for (HandoutExcerpt excerpt : excerpts) {
+            assertFalse(excerpt.text().contains("handout-define-secret"), excerpt.text());
+        }
+    }
+
+    @Test
     void dataBoundaryMatchesThePromptBuilder() throws Exception {
         Field field = com.codementor.model.PromptBuilder.class.getDeclaredField("DATA_BOUNDARY");
         field.setAccessible(true);

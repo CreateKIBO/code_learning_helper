@@ -113,7 +113,9 @@ public final class CourseTutor {
      * {@code fileKind} is empty for Java, whose context goes as {@code java_context} exactly as before; other source
      * code ({@link SourceLanguages#isSourceKind}, e.g. Python) goes as {@code code_context} with its
      * {@code code_language}; a configuration file piece (XML, YAML, properties, Gradle…) goes as
-     * {@code file_context} with its {@code file_kind}. All are masked the same way.
+     * {@code file_context} with its {@code file_kind}. Java stays on {@link PrivacyFilter#mask}; other source
+     * code uses {@link PrivacyFilter#maskSourceCode} so a C/C++ {@code #define} secret is masked even if the
+     * capture path did not already do so.
      */
     public static Request request(Task task, Material lesson, ReviewContext context, String fileKind, String input) {
         JsonObject data = new JsonObject();
@@ -122,13 +124,14 @@ public final class CourseTutor {
         String subtitles = masked(lesson.subtitles(), 22_000);
         data.addProperty("notes", notes);
         data.addProperty("subtitles", subtitles);
-        String code = context == null ? "" : PrivacyFilter.mask(context.getCode());
+        boolean sourceCode = context != null && SourceLanguages.isSourceKind(fileKind);
+        String code = context == null ? "" : maskAttached(fileKind, context.getCode());
         if (context != null && (fileKind == null || fileKind.isEmpty())) {
             data.addProperty("java_context", PrivacyFilter.mask(context.getModelContext()));
             data.addProperty("context_truncated", context.isTruncated());
-        } else if (context != null && SourceLanguages.isSourceKind(fileKind)) {
+        } else if (sourceCode) {
             data.addProperty("code_language", fileKind.trim());
-            data.addProperty("code_context", PrivacyFilter.mask(context.getModelContext()));
+            data.addProperty("code_context", maskAttached(fileKind, context.getModelContext()));
             data.addProperty("context_truncated", context.isTruncated());
         } else if (context != null) {
             data.addProperty("file_kind", fileKind);
@@ -399,6 +402,13 @@ public final class CourseTutor {
 
     private static String masked(String input, int limit) {
         return valueWithin(PrivacyFilter.mask(input), limit);
+    }
+
+    /** Java and configuration pieces keep {@link PrivacyFilter#mask}; other source code uses {@code maskSourceCode}. */
+    private static String maskAttached(String fileKind, String content) {
+        return SourceLanguages.isSourceKind(fileKind)
+                ? PrivacyFilter.maskSourceCode(content)
+                : PrivacyFilter.mask(content);
     }
 
     private static String required(JsonObject object, String key, int limit) {
