@@ -47,20 +47,22 @@ public final class ConnectionTester {
                     ModelRequestConfig.CURRENT_PROMPT_SCHEMA);
             ModelHttpTransport transport =
                     new ModelHttpTransport(sharedClient(), CONNECTION_TEST_TIMEOUT);
-            String body = ZhiPuModelClient.buildRequestBody(
+            String body = ModelProtocol.buildRequestBody(
                     config,
                     "你正在执行 CodeMentor 连接兼容性测试，不分析真实项目。"
                             + "只输出严格 JSON："
                             + "{\"summary\":\"连接正常\",\"suggestions\":[]}",
                     "请返回上述 JSON，不要 markdown 或额外文字。",
                     true);
-            ReviewResult result = ZhiPuModelClient.sendAndParseForConnectionTest(
+            ReviewResult result = ModelProtocol.sendAndParseWithRetry(
                     transport,
                     config,
                     apiKey.trim(),
                     body,
                     "connection",
-                    "导师协议测试");
+                    "导师协议测试",
+                    () -> true,
+                    JsonResponseParser::parseReview);
             return new TestResult(true, "模型：" + config.model()
                     + "，导师 JSON 协议可用（摘要长度 "
                     + result.summary().length() + "）");

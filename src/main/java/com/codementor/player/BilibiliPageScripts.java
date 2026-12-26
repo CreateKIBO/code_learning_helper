@@ -76,7 +76,8 @@ public final class BilibiliPageScripts {
                   var old = window.__codementorReporter;
                   if (old && old.g === g) return;
                   if (old) { clearInterval(old.timer); document.removeEventListener('pause', old.onPause, true); }
-                  function read() {
+                  var lastSec = -1, lastPaused = null, lastVid = '', lastPart = -1, idleTicks = 0;
+                  function read(force) {
                     try {
                       if (typeof window[fn] !== 'function') return;
                       var p = window.player, v = document.querySelector('video, bwp-video');
@@ -90,18 +91,22 @@ public final class BilibiliPageScripts {
                       if (!(d > 0) && v) d = Number(v.duration);
                       if (!(t >= 0) || !isFinite(t) || paused === null) return;
                       var m = location.pathname.match(/\\/video\\/(BV[0-9A-Za-z]{10})/);
+                      var vid = m ? m[1] : '';
                       var part = Number(new URLSearchParams(location.search).get('p') || '1');
-                      window[fn](g, paused ? 'paused' : 'playing', t, isFinite(d) ? d : -1,
-                                 m ? m[1] : '', isFinite(part) ? part : 1);
+                      var safePart = isFinite(part) ? part : 1;
+                      var sec = Math.floor(t);
+                      if (!force && paused && lastPaused === true && sec === lastSec && vid === lastVid && safePart === lastPart && ++idleTicks < 5) return;
+                      idleTicks = 0; lastSec = sec; lastPaused = paused; lastVid = vid; lastPart = safePart;
+                      window[fn](g, paused ? 'paused' : 'playing', t, isFinite(d) ? d : -1, vid, safePart);
                     } catch (e) {}
                   }
                   function onPause(e) {
                     var tag = e.target && e.target.tagName;
-                    if ((tag === 'VIDEO' || tag === 'BWP-VIDEO') && e.target.readyState >= 2) read();
+                    if ((tag === 'VIDEO' || tag === 'BWP-VIDEO') && e.target.readyState >= 2) read(true);
                   }
                   document.addEventListener('pause', onPause, true);
-                  window.__codementorReporter = { g: g, timer: setInterval(read, 1000), onPause: onPause };
-                  read();
+                  window.__codementorReporter = { g: g, timer: setInterval(function () { read(false); }, 1000), onPause: onPause };
+                  read(true);
                 })();
                 """.formatted(generation, bridge);
     }

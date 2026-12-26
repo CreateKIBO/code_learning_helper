@@ -337,14 +337,27 @@ public final class VerificationCoordinator implements Disposable {
 
         @Override
         public void beforeDocumentChange(@NotNull DocumentEvent event) {
-            cancel("验证期间当前文件再次变化，请停止输入后重试。");
+            cancel("验证期间当前文件再次变化，请停止输入后重试。", true);
         }
 
         private void cancel(String message) {
+            cancel(message, false);
+        }
+
+        private void cancel(String message, boolean deferUi) {
             if (closed) return;
             pending.remove(suggestionId, this);
             close();
-            session.failVerification(suggestionId, requestId, message);
+            if (deferUi) {
+                // 延迟到文档 WriteAction 之后更新会话与 Swing，避免在击键中同步重绘侧栏。
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (!project.isDisposed() && isSameReview()) {
+                        session.failVerification(suggestionId, requestId, message);
+                    }
+                }, ModalityState.any());
+            } else {
+                session.failVerification(suggestionId, requestId, message);
+            }
         }
 
         private void close() {

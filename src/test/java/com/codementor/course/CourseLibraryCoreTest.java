@@ -501,4 +501,28 @@ class CourseLibraryCoreTest {
         assertEquals("note-1", core.content(VIDEO, VIDEO + ":1").get(5, TimeUnit.SECONDS).notes());
         assertTrue(core.cachedContentCount() <= CourseLibraryCore.MAX_CACHED_CONTENTS);
     }
+
+    @Test
+    void readNotesOnlyReadsDiskNotesWithoutThrashingActiveLessonCache() throws Exception {
+        CourseLibraryCore core = open();
+        int total = CourseLibraryCore.MAX_CACHED_CONTENTS + 6;
+        core.importCourse(parts(VIDEO, "导出测试课", total));
+        List<String> lessonIds = new ArrayList<>();
+        for (int i = 1; i <= total; i++) {
+            String lessonId = VIDEO + ":" + i;
+            lessonIds.add(lessonId);
+            core.updateNotes(VIDEO, lessonId, "导出笔记-" + i).get(5, TimeUnit.SECONDS)
+                    .durable().get(5, TimeUnit.SECONDS);
+        }
+        CourseLibraryCore reopened = open();
+        assertEquals(0, reopened.cachedContentCount());
+        reopened.content(VIDEO, VIDEO + ":1").get(5, TimeUnit.SECONDS);
+        assertEquals(1, reopened.cachedContentCount());
+
+        var notes = reopened.readNotesOnly(VIDEO, lessonIds).get(5, TimeUnit.SECONDS);
+        assertEquals(total, notes.size());
+        assertEquals("导出笔记-1", notes.get(VIDEO + ":1"));
+        assertEquals("导出笔记-" + total, notes.get(VIDEO + ":" + total));
+        assertEquals(1, reopened.cachedContentCount(), "export read must not inflate or evict the active LRU cache");
+    }
 }

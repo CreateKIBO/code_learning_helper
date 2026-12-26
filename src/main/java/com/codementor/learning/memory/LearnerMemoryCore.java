@@ -133,6 +133,33 @@ public final class LearnerMemoryCore {
         });
     }
 
+    /**
+     * Records a batch of signals with at most one shared-file write, one project-file write, and one UI
+     * notification, avoiding write amplification when one review or assessment produces multiple signals.
+     */
+    public CompletableFuture<Void> recordAll(List<LearnerSignal> signals, String projectKey) {
+        if (signals == null || signals.isEmpty()) return CompletableFuture.completedFuture(null);
+        List<LearnerSignal> batch = List.copyOf(signals);
+        return run(() -> {
+            boolean sharedChanged = false;
+            ProjectFile modifiedProject = null;
+            for (LearnerSignal signal : batch) {
+                Entry applied = applySignalLocked(signal);
+                if (applied == null) continue;
+                sharedChanged = true;
+                ProjectFile updated = stageAnchorLocked(applied.memoryId, signal, projectKey, modifiedProject);
+                if (updated != null) modifiedProject = updated;
+            }
+            if (!sharedChanged) return;
+            writeShared();
+            if (modifiedProject != null && projectKey != null) {
+                cacheProject(projectKey, modifiedProject);
+                writeProject(projectKey, modifiedProject);
+            }
+            publish();
+        });
+    }
+
     /** A suggestion marked as a false positive: its signals (and their anchors) are taken back. */
     public CompletableFuture<Void> exclude(String baseSignalId, String projectKey) {
         return run(() -> {
@@ -274,11 +301,19 @@ public final class LearnerMemoryCore {
     // ------------------------------------------------------------------ storage thread
 
     private boolean recordLocked(LearnerSignal signal, String projectKey) throws IOException {
-        if (signal == null || signal.kind() == null || signal.source() == null) return false;
+        Entry entry = applySignalLocked(signal);
+        if (entry == null) return false;
+        writeShared();
+        writeAnchor(entry.memoryId, signal, projectKey);
+        return true;
+    }
+
+    private Entry applySignalLocked(LearnerSignal signal) {
+        if (signal == null || signal.kind() == null || signal.source() == null) return null;
         String label = LearnerMemorySanitizer.label(signal.knowledgePoint(), labelForbidden(signal));
         String key = LearnerMemoryLogic.knowledgeKey(label);
-        if (key.isBlank()) return false;
-        if (LearnerMemoryLogic.isExcluded(shared, signal.signalId())) return false;
+        if (key.isBlank()) return null;
+        if (LearnerMemoryLogic.isExcluded(shared, signal.signalId())) return null;
         Contribution contribution = new Contribution();
         contribution.signalId = signal.signalId() == null ? "" : signal.signalId();
         contribution.source = signal.source().name();
@@ -292,11 +327,20 @@ public final class LearnerMemoryCore {
         contribution.question = LearnerMemorySanitizer.question(signal.question(), signal.forbidden());
         contribution.repeatedQuestion = signal.repeatedQuestion();
         contribution.unresolved = signal.unresolved();
-        Entry entry = LearnerMemoryLogic.apply(shared, contribution, key);
-        if (entry == null) return false;
-        writeShared();
-        writeAnchor(entry.memoryId, signal, projectKey);
-        return true;
+        return LearnerMemoryLogic.apply(shared, contribution, key);
+    }
+
+    private ProjectFile stageAnchorLocked(String memoryId, LearnerSignal signal, String projectKey,
+                                          ProjectFile staged) throws IOException {
+        if (signal.anchor() == null || projectKey == null || signal.kind() != Kind.NEGATIVE) return null;
+        ProjectFile project = staged != null ? staged : project(projectKey);
+        if (project == null) project = new ProjectFile();
+        Anchor anchor = anchor(memoryId, signal);
+        project.anchors.removeIf(a -> a.signalId.equals(anchor.signalId));
+        project.anchors.add(anchor);
+        project.anchors.sort(Comparator.comparingLong(a -> a.at));
+        while (project.anchors.size() > MAX_ANCHORS) project.anchors.remove(0);
+        return project;
     }
 
     private String keyOf(LearnerSignal signal) {
@@ -305,16 +349,15 @@ public final class LearnerMemoryCore {
 
     /** The signal's anchor, into the requesting project's own file only. */
     private void writeAnchor(String memoryId, LearnerSignal signal, String projectKey) throws IOException {
-        if (signal.anchor() == null || projectKey == null || signal.kind() != Kind.NEGATIVE) return;
-        ProjectFile project = project(projectKey);
-        if (project == null) project = new ProjectFile();
-        Anchor anchor = anchor(memoryId, signal);
-        project.anchors.removeIf(a -> a.signalId.equals(anchor.signalId));
-        project.anchors.add(anchor);
-        project.anchors.sort(Comparator.comparingLong(a -> a.at));
-        while (project.anchors.size() > MAX_ANCHORS) project.anchors.remove(0);
-        projects.put(projectKey, project);
+        ProjectFile project = stageAnchorLocked(memoryId, signal, projectKey, null);
+        if (project == null) return;
+        cacheProject(projectKey, project);
         writeProject(projectKey, project);
+    }
+
+    private void cacheProject(String projectKey, ProjectFile project) {
+        projects.put(projectKey, project);
+        while (projects.size() > 4) projects.remove(projects.keySet().iterator().next());
     }
 
     /** Labels name concepts: only the method and file names are removed from them, not every identifier. */
@@ -410,8 +453,7 @@ public final class LearnerMemoryCore {
         Set<String> alive = new HashSet<>();
         for (Entry entry : shared.entries) alive.add(entry.memoryId);
         if (read.anchors.removeIf(anchor -> !alive.contains(anchor.memoryId))) writeProject(projectKey, read);
-        projects.put(projectKey, read);
-        while (projects.size() > 4) projects.remove(projects.keySet().iterator().next());
+        cacheProject(projectKey, read);
         return read;
     }
 

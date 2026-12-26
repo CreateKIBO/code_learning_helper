@@ -5,7 +5,6 @@ import com.codementor.course.CourseData.LessonView;
 import com.codementor.course.CourseHandoutPoints;
 import com.codementor.course.CourseHandouts;
 import com.codementor.course.CourseLibraryCore;
-import com.codementor.course.LessonContent.Snapshot;
 import com.codementor.course.handout.HandoutMemory;
 import com.codementor.history.KnowledgeReminder;
 import com.codementor.history.LearningSummary;
@@ -128,11 +127,30 @@ public final class StructuredExportCollector {
 
     private static StructuredExportSnapshot.Course courseOf(CourseLibraryCore library, CourseView course)
             throws Exception {
-        List<StructuredExportSnapshot.Lesson> lessons = new ArrayList<>();
         int limit = Math.min(course.lessons().size(), StructuredExportSanitizer.MAX_LESSONS);
+        List<String> lessonIds = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) lessonIds.add(course.lessons().get(i).id());
+        Map<String, String> notesByLesson = Map.of();
+        try {
+            Map<String, String> loaded = library.readNotesOnly(course.id(), lessonIds)
+                    .get(WAIT_SECONDS, TimeUnit.SECONDS);
+            if (loaded != null) notesByLesson = loaded;
+        } catch (Exception ignored) {
+            notesByLesson = Map.of();
+        }
+        Map<String, CourseHandoutPoints.View> pointsByLesson = Map.of();
+        try {
+            Map<String, CourseHandoutPoints.View> loaded = library.handoutPoints()
+                    .viewsForCourse(course.id(), lessonIds)
+                    .get(WAIT_SECONDS, TimeUnit.SECONDS);
+            if (loaded != null) pointsByLesson = loaded;
+        } catch (Exception ignored) {
+            pointsByLesson = Map.of();
+        }
+        List<StructuredExportSnapshot.Lesson> lessons = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) {
             LessonView lesson = course.lessons().get(i);
-            lessons.add(lessonOf(library, course.id(), lesson));
+            lessons.add(lessonOf(lesson, notesByLesson.get(lesson.id()), pointsByLesson.get(lesson.id())));
         }
         return new StructuredExportSnapshot.Course(
                 StructuredExportSanitizer.text(course.id(), 160),
@@ -141,30 +159,18 @@ public final class StructuredExportCollector {
                 handoutMemory(library, course.id()));
     }
 
-    private static StructuredExportSnapshot.Lesson lessonOf(CourseLibraryCore library, String courseId,
-                                                            LessonView lesson) {
-        String notes = "";
-        try {
-            Snapshot content = library.content(courseId, lesson.id()).get(WAIT_SECONDS, TimeUnit.SECONDS);
-            if (content != null) notes = StructuredExportSanitizer.notes(content.notes());
-        } catch (Exception ignored) {
-            notes = "";
-        }
+    private static StructuredExportSnapshot.Lesson lessonOf(LessonView lesson, String rawNotes,
+                                                            CourseHandoutPoints.View pointsView) {
+        String notes = rawNotes == null ? "" : StructuredExportSanitizer.notes(rawNotes);
         List<StructuredExportSnapshot.HandoutPoint> points = new ArrayList<>();
-        try {
-            CourseHandoutPoints.View view = library.handoutPoints().view(courseId, lesson.id())
-                    .get(WAIT_SECONDS, TimeUnit.SECONDS);
-            if (view != null) {
-                for (CourseHandoutPoints.PointView point : view.points()) {
-                    points.add(new StructuredExportSnapshot.HandoutPoint(
-                            StructuredExportSanitizer.text(point.text(), StructuredExportSanitizer.MAX_TEXT_CHARS),
-                            StructuredExportSanitizer.text(point.source(), 200),
-                            StructuredExportSanitizer.text(point.sourceQuote(), StructuredExportSanitizer.MAX_TEXT_CHARS),
-                            StructuredExportSanitizer.snippet(point.codeQuote())));
-                }
+        if (pointsView != null) {
+            for (CourseHandoutPoints.PointView point : pointsView.points()) {
+                points.add(new StructuredExportSnapshot.HandoutPoint(
+                        StructuredExportSanitizer.text(point.text(), StructuredExportSanitizer.MAX_TEXT_CHARS),
+                        StructuredExportSanitizer.text(point.source(), 200),
+                        StructuredExportSanitizer.text(point.sourceQuote(), StructuredExportSanitizer.MAX_TEXT_CHARS),
+                        StructuredExportSanitizer.snippet(point.codeQuote())));
             }
-        } catch (Exception ignored) {
-            points = new ArrayList<>();
         }
         return new StructuredExportSnapshot.Lesson(
                 StructuredExportSanitizer.text(lesson.id(), 160),

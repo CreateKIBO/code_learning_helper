@@ -492,6 +492,11 @@ public final class LocalMediaServer implements Disposable {
         return sb.toString();
     }
 
+    /** Releases cached subtitle bytes when local playback closes. */
+    void clearCachedSubtitle() {
+        cachedSubtitle = null;
+    }
+
     @Override
     public void dispose() {
         HttpServer toStop;

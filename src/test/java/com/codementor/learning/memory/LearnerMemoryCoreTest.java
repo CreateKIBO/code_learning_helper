@@ -357,4 +357,23 @@ class LearnerMemoryCoreTest {
         core.recordLessonPositive("/projects/a", "c1", "L1", "selftest:y", "s1").get(5, TimeUnit.SECONDS);
         assertEquals(1, only().resolvedStreak());
     }
+
+    @Test
+    void recordAllBatchesSignalsIntoOneNotificationAndPersistsAnchors() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger notifications = new java.util.concurrent.atomic.AtomicInteger();
+        core.addListener(notifications::incrementAndGet);
+        LearnerSignal s1 = LearnerSignal.negative("review:batch:S1", Source.REVIEW, "review:batch",
+                "空指针检查", "缺少判空", "", "", "c1", List.of(),
+                new LearnerSignal.AnchorDraft("c1", "L1", "src/A.java", "A#f", "", "缺少判空", "x.len()"));
+        LearnerSignal s2 = LearnerSignal.negative("review:batch:S2", Source.REVIEW, "review:batch",
+                "资源释放", "未关闭流", "", "", "c1", List.of(),
+                new LearnerSignal.AnchorDraft("c1", "L1", "src/A.java", "A#f", "", "未关闭流", "new FileInputStream()"));
+
+        core.recordAll(List.of(s1, s2), "/projects/batch").get(5, TimeUnit.SECONDS);
+
+        assertEquals(1, notifications.get(), "batch record should publish once");
+        var view = core.view("/projects/batch").get(5, TimeUnit.SECONDS);
+        assertEquals(2, view.entries().size());
+        assertEquals(2, view.anchors().size());
+    }
 }

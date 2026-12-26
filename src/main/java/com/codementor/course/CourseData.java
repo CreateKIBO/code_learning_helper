@@ -29,6 +29,35 @@ public final class CourseData {
             migrations.removeIf(item -> item == null || item.projectKey == null);
             resumeChoices.removeIf(item -> item == null || item.courseId == null || item.options == null);
         }
+
+        /** Structural copy taken under the library lock so JSON serialization can run unlocked. */
+        Catalog copyForWrite() {
+            Catalog copy = new Catalog();
+            copy.version = version;
+            copy.courses = new ArrayList<>(courses.size());
+            for (Course course : courses) copy.courses.add(course.copyForWrite());
+            copy.tombstones = new ArrayList<>(tombstones.size());
+            for (Tombstone item : tombstones) copy.tombstones.add(new Tombstone(item.courseId, item.deletedAt));
+            copy.migrations = new ArrayList<>(migrations.size());
+            for (Migration item : migrations) {
+                Migration m = new Migration();
+                m.projectKey = item.projectKey;
+                m.projectName = item.projectName;
+                m.completedAt = item.completedAt;
+                copy.migrations.add(m);
+            }
+            copy.resumeChoices = new ArrayList<>(resumeChoices.size());
+            for (ResumeChoice choice : resumeChoices) {
+                ResumeChoice c = new ResumeChoice();
+                c.courseId = choice.courseId;
+                c.options = new ArrayList<>(choice.options.size());
+                for (ResumeOption opt : choice.options) {
+                    c.options.add(new ResumeOption(opt.lessonId, opt.lessonTitle, opt.seconds, opt.origin));
+                }
+                copy.resumeChoices.add(c);
+            }
+            return copy;
+        }
     }
 
     public static final class Course {
@@ -69,6 +98,20 @@ public final class CourseData {
             return null;
         }
 
+        Course copyForWrite() {
+            Course copy = new Course(id, title);
+            copy.customTitle = customTitle;
+            copy.aliases = new ArrayList<>(aliases);
+            copy.resumeLesson = resumeLesson;
+            copy.resumeFromLegacy = resumeFromLegacy;
+            copy.resumeOrigin = resumeOrigin;
+            copy.sourceRoot = sourceRoot;
+            copy.recursive = recursive;
+            copy.lessons = new ArrayList<>(lessons.size());
+            for (Lesson lesson : lessons) copy.lessons.add(lesson.copyForWrite());
+            return copy;
+        }
+
         @Override
         public String toString() { return title; }
     }
@@ -87,6 +130,9 @@ public final class CourseData {
         public String localPath = "";
         /** Optional sibling or manually imported local subtitle file path (.srt / .vtt). */
         public String subtitlePath = "";
+        private transient String cachedCombinedMaterialHash;
+        private transient String cachedMaterialInput;
+        private transient String cachedHandoutInput;
 
         public Lesson() {}
 
@@ -116,6 +162,32 @@ public final class CourseData {
             if (subtitlePath == null) subtitlePath = "";
             if (part < 1) part = 1;
             if (seconds < 0) seconds = 0;
+        }
+
+        String combinedMaterialHash() {
+            String mat = materialHash == null ? "" : materialHash;
+            String hand = handoutHash == null ? "" : handoutHash;
+            if (cachedCombinedMaterialHash != null
+                    && mat.equals(cachedMaterialInput)
+                    && hand.equals(cachedHandoutInput)) {
+                return cachedCombinedMaterialHash;
+            }
+            String combined = CourseIds.withHandouts(mat, hand);
+            cachedMaterialInput = mat;
+            cachedHandoutInput = hand;
+            cachedCombinedMaterialHash = combined;
+            return combined;
+        }
+
+        Lesson copyForWrite() {
+            Lesson copy = new Lesson(video, cid, part, title);
+            copy.seconds = seconds;
+            copy.watched = watched;
+            copy.materialHash = materialHash;
+            copy.handoutHash = handoutHash;
+            copy.localPath = localPath;
+            copy.subtitlePath = subtitlePath;
+            return copy;
         }
     }
 
@@ -187,7 +259,7 @@ public final class CourseData {
 
         static LessonView of(Lesson lesson) {
             return new LessonView(lesson.id(), lesson.video, lesson.cid, lesson.part, lesson.title,
-                    lesson.seconds, lesson.watched, CourseIds.withHandouts(lesson.materialHash, lesson.handoutHash),
+                    lesson.seconds, lesson.watched, lesson.combinedMaterialHash(),
                     lesson.localPath, lesson.subtitlePath, lesson.handoutHash);
         }
     }

@@ -109,28 +109,46 @@ public final class HandoutPoints {
      */
     public static Input select(List<HandoutRecall.Source> sources, String lessonId, String lessonTitle, String notes,
                                String lessonHash, BooleanSupplier cancelled) throws HandoutException {
+        try {
+            return select(sources.size(), sources::get, lessonId, lessonTitle, notes, lessonHash, cancelled);
+        } catch (HandoutException | RuntimeException e) {
+            throw e;
+        } catch (Exception impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /**
+     * Streaming overload that reads one document at a time so large courses do not pin every handout's sections
+     * in memory simultaneously. Whole-course documents are only re-read when no lesson-specific section exists.
+     */
+    public static <E extends Exception> Input select(int sourceCount, HandoutRecall.SourceReader<E> reader,
+                                                     String lessonId, String lessonTitle, String notes,
+                                                     String lessonHash, BooleanSupplier cancelled)
+            throws HandoutException, E {
         String title = lessonTitle == null ? "" : lessonTitle;
         if (lessonHash == null || lessonHash.isEmpty()) return new Input(lessonId, title, "", List.of(), 0, NO_HANDOUTS);
         List<Candidate> specific = new ArrayList<>();
-        List<HandoutRecall.Source> general = new ArrayList<>();
-        for (int d = 0; d < sources.size(); d++) {
-            HandoutRecall.Source source = sources.get(d);
-            List<HandoutModels.Section> wholeCourse = new ArrayList<>();
+        List<Integer> wholeCourseDocs = new ArrayList<>();
+        for (int d = 0; d < sourceCount; d++) {
+            if (cancelled.getAsBoolean()) throw new HandoutException(CANCELLED);
+            HandoutRecall.Source source = reader.read(d);
+            if (source == null) continue;
+            boolean hasWholeCourse = false;
             for (HandoutModels.Section section : source.sections()) {
                 boolean marked = !section.lessonIds.isEmpty();
                 if (marked ? section.lessonIds.contains(lessonId) : source.binding().lessonIds.contains(lessonId)) {
-                    specific.add(new Candidate(source, section));
+                    specific.add(new Candidate(source.docKey(), source.docTitle(), section));
                 } else if (!marked && source.binding().isCourse()) {
-                    wholeCourse.add(section);
+                    hasWholeCourse = true;
                 }
             }
-            if (!wholeCourse.isEmpty()) {
-                general.add(new HandoutRecall.Source(source.docKey(), source.docTitle(), source.binding(), wholeCourse));
-            }
+            if (hasWholeCourse) wholeCourseDocs.add(d);
         }
         if (cancelled.getAsBoolean()) throw new HandoutException(CANCELLED);
-        List<Candidate> candidates = specific;
-        if (candidates.isEmpty()) candidates = recalled(general, lessonId, title, notes);
+        List<Candidate> candidates = specific.isEmpty()
+                ? recalled(wholeCourseDocs, reader, lessonId, title, notes, cancelled)
+                : specific;
         if (cancelled.getAsBoolean()) throw new HandoutException(CANCELLED);
         if (candidates.isEmpty()) return new Input(lessonId, title, lessonHash, List.of(), 0, NO_HANDOUTS);
 
@@ -149,7 +167,7 @@ public final class HandoutPoints {
             total += text.length();
             List<String> code = new ArrayList<>();
             for (HandoutModels.CodeBlock block : section.codeBlocks) code.add(HandoutRecall.clean(block.code));
-            selected.add(new Selected(section.id, candidate.source().docKey(), candidate.source().docTitle(),
+            selected.add(new Selected(section.id, candidate.docKey(), candidate.docTitle(),
                     section.locator, section.heading, text, List.copyOf(code)));
         }
         if (selected.isEmpty()) {
@@ -161,25 +179,47 @@ public final class HandoutPoints {
         return new Input(lessonId, title, lessonHash, List.copyOf(selected), candidates.size(), problem);
     }
 
-    private record Candidate(HandoutRecall.Source source, HandoutModels.Section section) {}
+    private record Candidate(String docKey, String docTitle, HandoutModels.Section section) {}
 
-    /** Whole-course sections that match the lesson, in document and page order; all of them when nothing matches. */
-    private static List<Candidate> recalled(List<HandoutRecall.Source> general, String lessonId, String title, String notes) {
-        if (general.isEmpty()) return List.of();
+    /** Whole-course sections that match the lesson, streamed one doc at a time; all of them when nothing matches. */
+    private static <E extends Exception> List<Candidate> recalled(List<Integer> wholeCourseDocs,
+                                                                  HandoutRecall.SourceReader<E> reader,
+                                                                  String lessonId, String title, String notes,
+                                                                  BooleanSupplier cancelled) throws E {
+        if (wholeCourseDocs.isEmpty()) return List.of();
         String head = notes == null ? "" : notes.length() > NOTES_FOR_SELECTION ? notes.substring(0, NOTES_FOR_SELECTION) : notes;
-        List<HandoutExcerpt> excerpts = HandoutRecall.recall(general, lessonId, title + "\n" + head, "");
+        List<HandoutExcerpt> excerpts = HandoutRecall.recall(wholeCourseDocs.size(), pos -> {
+            HandoutRecall.Source source = reader.read(wholeCourseDocs.get(pos));
+            return wholeCourseOnly(source);
+        }, lessonId, title + "\n" + head, "", cancelled);
         Set<String> wanted = new HashSet<>();
         for (HandoutExcerpt excerpt : excerpts) wanted.add(excerpt.docKey() + "\u0000" + excerpt.sectionId());
         List<Candidate> picked = new ArrayList<>();
-        List<Candidate> all = new ArrayList<>();
-        for (HandoutRecall.Source source : general) {
+        List<Candidate> fallback = new ArrayList<>();
+        for (int docIndex : wholeCourseDocs) {
+            if (cancelled.getAsBoolean()) return List.of();
+            HandoutRecall.Source source = wholeCourseOnly(reader.read(docIndex));
+            if (source == null) continue;
             for (HandoutModels.Section section : source.sections()) {
-                Candidate candidate = new Candidate(source, section);
-                all.add(candidate);
-                if (wanted.contains(source.docKey() + "\u0000" + section.id)) picked.add(candidate);
+                Candidate candidate = new Candidate(source.docKey(), source.docTitle(), section);
+                if (wanted.isEmpty()) {
+                    fallback.add(candidate);
+                } else if (wanted.contains(source.docKey() + "\u0000" + section.id)) {
+                    picked.add(candidate);
+                }
             }
         }
-        return picked.isEmpty() ? all : picked;
+        return wanted.isEmpty() ? fallback : picked;
+    }
+
+    private static HandoutRecall.Source wholeCourseOnly(HandoutRecall.Source source) {
+        if (source == null || !source.binding().isCourse()) return null;
+        List<HandoutModels.Section> general = new ArrayList<>();
+        for (HandoutModels.Section section : source.sections()) {
+            if (section.lessonIds.isEmpty()) general.add(section);
+        }
+        return general.isEmpty() ? null
+                : new HandoutRecall.Source(source.docKey(), source.docTitle(), source.binding(), general);
     }
 
     private static int visible(String text) {

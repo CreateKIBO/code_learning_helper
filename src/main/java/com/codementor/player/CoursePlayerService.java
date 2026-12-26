@@ -1,6 +1,5 @@
 package com.codementor.player;
 
-import com.codementor.context.ProjectFilePath;
 import com.codementor.course.BilibiliCourseSource;
 import com.codementor.course.CourseData.CourseView;
 import com.codementor.course.CourseData.LessonView;
@@ -8,26 +7,17 @@ import com.codementor.course.CourseLibraryCore;
 import com.codementor.course.LessonContent;
 import com.codementor.course.LocalCourseSource;
 import com.codementor.course.SharedCourseLibrary;
-import com.codementor.lang.SourceLanguage;
-import com.codementor.lang.SourceLanguages;
-import com.codementor.privacy.OutboundRequestGuard;
 import com.intellij.ide.BrowserUtil;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationActivationListener;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
-import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.components.Service;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Editor;
-import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.Disposer;
-import com.intellij.openapi.wm.IdeFocusManager;
 import com.intellij.openapi.wm.IdeFrame;
-import com.intellij.psi.PsiDocumentManager;
-import com.intellij.psi.PsiFile;
-import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.ui.JBColor;
 import com.intellij.util.concurrency.AppExecutorUtil;
 import com.intellij.util.ui.JBUI;
@@ -38,7 +28,6 @@ import org.jetbrains.annotations.Nullable;
 import java.awt.Color;
 import java.awt.Desktop;
 import java.io.IOException;
-import java.lang.ref.WeakReference;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -63,7 +52,6 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     enum Engine { WEBVIEW2, JCEF, EXTERNAL }
     private static final List<Engine> HOST_ORDER = List.of(Engine.WEBVIEW2, Engine.JCEF, Engine.EXTERNAL);
     private static final Logger LOG = Logger.getInstance(CoursePlayerService.class);
-    private static final int MAX_CODE_CHARS = 8_000;
 
     public record State(String courseId, String lessonId, String lessonTitle, PlaybackTracker.Mode mode,
                         boolean open, String host, String message) {
@@ -75,6 +63,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     }
 
     private final PlaybackTracker tracker = new PlaybackTracker();
+    private final PlayerEditorBridge editorBridge = new PlayerEditorBridge();
     private final List<Listener> listeners = new CopyOnWriteArrayList<>();
     private final Map<Long, CompletableFuture<Void>> flushWaiters = new HashMap<>();
     private final String bridgeName = "__codementor_" + randomToken();
@@ -88,8 +77,6 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     private @Nullable Path activeLocalFile;
     private String message = "";
     private long flushTokens;
-    private WeakReference<Project> lastProject = new WeakReference<>(null);
-    private WeakReference<Editor> lastEditor = new WeakReference<>(null);
     private HostFactory hostFactory = this::createHost;
     /** Bumped by every play and close (EDT), so a slow local preparation can never open a stale lesson. */
     private long playRequests;
@@ -396,19 +383,39 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         // Messages describe the session ("正在回看…", "正在打开本地视频…"); none of them is true once it is closed.
         message = "";
         if (host == null) {
+            course = null;
             fire();
             return;
         }
+        CoursePlayerHost closing = detachSession(true);
+        closing.close();
+        fire();
+    }
+
+    private CoursePlayerHost detachSession(boolean clearSubtitleCache) {
+        boolean hadLocal = activeLocalFile != null;
         persist(tracker.flush(now()));
         tracker.end();
         CoursePlayerHost closing = host;
         host = null;
+        course = null;
         lastRequest = null;
         activeLocalFile = null;
-        closing.close();
+        completeFlushWaiters();
+        if (clearSubtitleCache && hadLocal) {
+            try {
+                LocalMediaServer server = mediaServer.get();
+                if (server != null) server.clearCachedSubtitle();
+            } catch (RuntimeException ignored) {
+                // Unit tests without an IDE application may not have LocalMediaServer registered.
+            }
+        }
+        return closing;
+    }
+
+    private void completeFlushWaiters() {
         flushWaiters.values().forEach(future -> future.complete(null));
         flushWaiters.clear();
-        fire();
     }
 
     /** Reloads the current local video in place (keeping position) after a subtitle file is updated. */
@@ -438,9 +445,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
 
     /** Called by editor actions so selected-code capture follows the project the learner is working in. */
     public void rememberEditor(@Nullable Project project, @Nullable Editor editor) {
-        if (project == null || project.isDisposed()) return;
-        lastProject = new WeakReference<>(project);
-        if (editor != null) lastEditor = new WeakReference<>(editor);
+        editorBridge.rememberEditor(project, editor);
     }
 
     // ------------------------------------------------------------------ host callbacks (EDT)
@@ -579,13 +584,7 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
         playRequests++;
         // The external browser closes right after opening; its hint about saving progress must stay visible.
         if (!(source instanceof ExternalBrowserHost)) message = "";
-        persist(tracker.flush(now()));
-        tracker.end();
-        host = null;
-        lastRequest = null;
-        activeLocalFile = null;
-        flushWaiters.values().forEach(future -> future.complete(null));
-        flushWaiters.clear();
+        detachSession(true);
         fire();
     }
 
@@ -670,71 +669,12 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
 
     @Override
     public void requestSelectedCode(String courseId, String lessonId) {
-        if (host == null) return;
-        Project project = lastProject.get();
-        Editor editor = lastEditor.get();
-        if (project == null || project.isDisposed() || editor == null || editor.isDisposed()
-                || editor.getProject() != project) {
-            host.notesMessage(courseId, lessonId, "找不到最近使用的 IDEA 编辑器。请先在项目里打开代码并选中。");
-            return;
-        }
-        String code = editor.getSelectionModel().getSelectedText();
-        if (code == null || code.isBlank()) {
-            host.notesMessage(courseId, lessonId, "最近使用的编辑器中没有选中代码。");
-            return;
-        }
-        if (code.length() > MAX_CODE_CHARS) {
-            host.notesMessage(courseId, lessonId, "选中的代码超过 " + MAX_CODE_CHARS + " 字，请缩小选区。");
-            return;
-        }
-        SelectionNote note = ReadAction.compute(() -> selectionNote(project, editor, code));
-        if (note.error() != null) {
-            host.notesMessage(courseId, lessonId, note.error());
-        } else {
-            host.insertIntoNotes(courseId, lessonId, note.markdown());
-        }
-    }
-
-    private static SelectionNote selectionNote(Project project, Editor editor, String code) {
-        PsiFile file = PsiDocumentManager.getInstance(project).getPsiFile(editor.getDocument());
-        if (file == null) {
-            return new SelectionNote("\n" + MarkdownFence.block("", code, ""), null);
-        }
-        var decision = OutboundRequestGuard.getInstance(project).evaluateFile(ProjectFilePath.resolve(project, file));
-        if (!decision.allowed()) return new SelectionNote(null, decision.reason());
-
-        String label = file.getName();
-        // Java in IntelliJ IDEA, Python, Go, C and C++ anywhere; other files get a fence without a language, as before.
-        SourceLanguage source = SourceLanguages.of(file);
-        String function = source == null ? null
-                : source.functionAt(file, editor.getDocument(), editor.getSelectionModel().getSelectionStart());
-        if (function != null) label += " · " + function + "()";
-        String language = source == null ? "" : source.fence();
-        return new SelectionNote("\n" + MarkdownFence.block(label, code, language), null);
-    }
-
-    private record SelectionNote(String markdown, String error) {
+        editorBridge.requestSelectedCode(host, courseId, lessonId);
     }
 
     @Override
     public void openNotesInIde(String courseId, String lessonId, String lessonTitle, String text) {
-        Project project = lastProject.get();
-        if (project == null || project.isDisposed()) {
-            IdeFrame frame = IdeFocusManager.getGlobalInstance().getLastFocusedFrame();
-            project = frame == null ? null : frame.getProject();
-        }
-        if (project == null || project.isDisposed()) {
-            if (host != null) host.notesMessage(courseId, lessonId, "没有打开的 IDEA 项目可显示笔记快照。");
-            return;
-        }
-        String title = lessonTitle.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").strip();
-        if (title.length() > 60) title = title.substring(0, 60);
-        LightVirtualFile file = new LightVirtualFile("课程笔记快照 - " + title + ".md", text);
-        file.setWritable(false);
-        FileEditorManager.getInstance(project).openFile(file, true);
-        if (host != null) {
-            host.notesMessage(courseId, lessonId, "已在 IDEA 打开只读快照（" + project.getName() + "）；修改请继续在这里编辑。");
-        }
+        editorBridge.openNotesInIde(host, courseId, lessonId, lessonTitle, text);
     }
 
     @Override
@@ -860,17 +800,11 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     }
 
     private void rememberFrame(IdeFrame frame) {
-        Project project = frame == null ? null : frame.getProject();
-        if (project == null || project.isDisposed()) return;
-        Editor editor = FileEditorManager.getInstance(project).getSelectedTextEditor();
-        rememberEditor(project, editor);
+        editorBridge.rememberFrame(frame);
     }
 
     private void rememberProject(Project project) {
-        if (project.isDisposed()) return;
-        lastProject = new WeakReference<>(project);
-        Editor editor = FileEditorManager.getInstance(project).getSelectedTextEditor();
-        if (editor != null) lastEditor = new WeakReference<>(editor);
+        editorBridge.rememberProject(project);
     }
 
     private void setMessage(String text) {
@@ -910,11 +844,14 @@ public final class CoursePlayerService implements Disposable, CoursePlayerHost.C
     @Override
     public void dispose() {
         library.removeListener(libraryListener);
-        if (host != null) {
-            persist(tracker.flush(now()));
-            CoursePlayerHost closing = host;
-            host = null;
+        listeners.clear();
+        editorBridge.clear();
+        CoursePlayerHost closing = host != null ? detachSession(true) : null;
+        if (closing != null) {
             closing.close();
+        } else {
+            course = null;
+            completeFlushWaiters();
         }
     }
 }

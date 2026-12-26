@@ -288,6 +288,46 @@ class LearningEventStoreTest {
         assertEquals(100, summary.getResolutionRatePercent());
     }
 
+    @Test
+    void incrementalSummaryCacheTracksAppendsRotationClearAndExternalEdits() throws Exception {
+        Path events = tempDir.resolve("learning-events.jsonl");
+        LearningEventStore store = new LearningEventStore(
+                events, new Gson(), 700, 4_096, 100);
+
+        store.append(event("r1", LearningEvent.Type.REVIEWED, "资源管理", "A", "", ""));
+        assertEquals(1, store.summarize().getReviewedSuggestions());
+
+        // Incremental update on hot cache after summarize()
+        store.append(event("r1", LearningEvent.Type.VERIFICATION_COMPLETED, "资源管理", "A", "", "RESOLVED"));
+        LearningSummary afterResolve = store.summarize();
+        assertEquals(1, afterResolve.getResolvedVerifications());
+        assertTrue(afterResolve.getWeakKnowledgePoints().isEmpty());
+
+        // Trigger rotation and ensure summary still reflects bounded history accurately
+        for (int index = 0; index < 8; index++) {
+            store.append(event("rot-" + index, LearningEvent.Type.REVIEWED,
+                    "异常处理", "item-" + index, "", ""));
+        }
+        LearningSummary afterRotation = store.summarize();
+        assertTrue(afterRotation.getReviewedSuggestions() > 1);
+        assertTrue(afterRotation.getWeakKnowledgePoints().stream()
+                .anyMatch(item -> "异常处理".equals(item.getKnowledgePoint())));
+
+        // External file rewrite must invalidate the cache even before another append
+        LearningEvent external = event("ext", LearningEvent.Type.REVIEWED,
+                "泛型", "外部写入", "", "");
+        Files.deleteIfExists(Path.of(events + ".1"));
+        Files.writeString(events, new Gson().toJson(external) + "\n", StandardCharsets.UTF_8);
+        store.append(event("ext-2", LearningEvent.Type.REVIEWED,
+                "泛型", "继续追加", "", ""));
+        LearningSummary afterExternal = store.summarize();
+        assertEquals(2, afterExternal.getReviewedSuggestions());
+        assertEquals("泛型", afterExternal.getWeakKnowledgePoints().get(0).getKnowledgePoint());
+
+        store.clear();
+        assertEquals(0, store.summarize().getReviewedSuggestions());
+    }
+
     private static LearningEvent event(LearningEvent.Type type,
                                        String knowledgePoint,
                                        String title,

@@ -99,10 +99,17 @@ public final class PrivacyFilter {
     public static String mask(String content) {
         if (content == null || content.isEmpty()) return content;
 
-        String result = PRIVATE_KEY_BLOCK.matcher(content).replaceAll(MASK);
-        result = URI_USER_INFO.matcher(result).replaceAll("$1" + MASK + "$3");
+        String result = content;
+        if (result.contains("-----")) {
+            result = PRIVATE_KEY_BLOCK.matcher(result).replaceAll(MASK);
+        }
+        if (result.contains("://")) {
+            result = URI_USER_INFO.matcher(result).replaceAll("$1" + MASK + "$3");
+        }
         result = AUTH_SCHEME.matcher(result).replaceAll("$1" + MASK);
-        result = JWT.matcher(result).replaceAll(MASK);
+        if (result.contains("eyJ")) {
+            result = JWT.matcher(result).replaceAll(MASK);
+        }
         result = KNOWN_TOKEN_PREFIX.matcher(result).replaceAll(MASK);
         result = maskQuotedAssignments(result);
         result = maskQuotedKeyArguments(result);
@@ -176,15 +183,17 @@ public final class PrivacyFilter {
      */
     public static String maskSourceCode(String content) {
         if (content == null || content.isEmpty()) return content;
+        if (content.indexOf('#') < 0) return mask(content);
         Matcher define = C_DEFINE_STRING.matcher(content);
-        StringBuffer result = new StringBuffer(content.length());
-        while (define.find()) {
+        if (!define.find()) return mask(content);
+        StringBuilder result = new StringBuilder(content.length());
+        do {
             if (!isSensitiveKey(define.group(2)) || !looksLikeLiteralSecret(define.group(3))) {
                 define.appendReplacement(result, Matcher.quoteReplacement(define.group()));
-                continue;
+            } else {
+                define.appendReplacement(result, Matcher.quoteReplacement(define.group(1) + "\"" + MASK + "\""));
             }
-            define.appendReplacement(result, Matcher.quoteReplacement(define.group(1) + "\"" + MASK + "\""));
-        }
+        } while (define.find());
         define.appendTail(result);
         return mask(result.toString());
     }
@@ -363,9 +372,11 @@ public final class PrivacyFilter {
     }
 
     private static String maskGradleSpaceArguments(String input) {
+        if (input.indexOf('\'') < 0 && input.indexOf('"') < 0) return input;
         Matcher matcher = GRADLE_SPACE_ARGUMENT.matcher(input);
-        StringBuffer result = new StringBuffer(input.length());
-        while (matcher.find()) {
+        if (!matcher.find()) return input;
+        StringBuilder result = new StringBuilder(input.length());
+        do {
             String value = firstPresent(matcher.group(3), matcher.group(4));
             if (!isSensitiveKey(matcher.group(1)) || !looksLikeLiteralSecret(value)) {
                 matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group()));
@@ -375,7 +386,7 @@ public final class PrivacyFilter {
             int quoteStart = (matcher.group(3) != null ? matcher.start(3) : matcher.start(4)) - matcher.start();
             matcher.appendReplacement(result,
                     Matcher.quoteReplacement(matcher.group().substring(0, quoteStart) + MASK + quote));
-        }
+        } while (matcher.find());
         matcher.appendTail(result);
         return result.toString();
     }
@@ -398,9 +409,14 @@ public final class PrivacyFilter {
     }
 
     private static String maskQuotedAssignments(String input) {
+        if ((input.indexOf(':') < 0 && input.indexOf('=') < 0)
+                || (input.indexOf('"') < 0 && input.indexOf('\'') < 0 && input.indexOf('`') < 0)) {
+            return input;
+        }
         Matcher matcher = QUOTED_ASSIGNMENT.matcher(input);
-        StringBuffer result = new StringBuffer(input.length());
-        while (matcher.find()) {
+        if (!matcher.find()) return input;
+        StringBuilder result = new StringBuilder(input.length());
+        do {
             String value = firstPresent(
                     matcher.group(3), matcher.group(4), matcher.group(5));
             if (!isSensitiveKey(matcher.group(2)) || !looksLikeLiteralSecret(value)) {
@@ -413,15 +429,19 @@ public final class PrivacyFilter {
             matcher.appendReplacement(
                     result,
                     Matcher.quoteReplacement(matcher.group(1) + quote + MASK + quote));
-        }
+        } while (matcher.find());
         matcher.appendTail(result);
         return result.toString();
     }
 
     private static String maskQuotedKeyArguments(String input) {
+        if (input.indexOf(',') < 0 || (input.indexOf('"') < 0 && input.indexOf('\'') < 0)) {
+            return input;
+        }
         Matcher matcher = QUOTED_KEY_ARGUMENT.matcher(input);
-        StringBuffer result = new StringBuffer(input.length());
-        while (matcher.find()) {
+        if (!matcher.find()) return input;
+        StringBuilder result = new StringBuilder(input.length());
+        do {
             String value = firstPresent(matcher.group(3), matcher.group(4));
             if (!isSensitiveKey(matcher.group(2)) || !looksLikeLiteralSecret(value)) {
                 matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group()));
@@ -431,15 +451,17 @@ public final class PrivacyFilter {
             matcher.appendReplacement(
                     result,
                     Matcher.quoteReplacement(matcher.group(1) + quote + MASK + quote));
-        }
+        } while (matcher.find());
         matcher.appendTail(result);
         return result.toString();
     }
 
     private static String maskUnquotedAssignments(String input) {
+        if (input.indexOf(':') < 0 && input.indexOf('=') < 0) return input;
         Matcher matcher = UNQUOTED_ASSIGNMENT.matcher(input);
-        StringBuffer result = new StringBuffer(input.length());
-        while (matcher.find()) {
+        if (!matcher.find()) return input;
+        StringBuilder result = new StringBuilder(input.length());
+        do {
             String value = matcher.group(3);
             if (!isSensitiveKey(matcher.group(2)) || !looksLikeLiteralSecret(value)
                     || followedByCall(input, matcher.end())) {
@@ -449,15 +471,19 @@ public final class PrivacyFilter {
             matcher.appendReplacement(
                     result,
                     Matcher.quoteReplacement(matcher.group(1) + MASK));
-        }
+        } while (matcher.find());
         matcher.appendTail(result);
         return result.toString();
     }
 
     private static String maskQueryParameters(String input) {
+        if (input.indexOf('=') < 0 || (input.indexOf('?') < 0 && input.indexOf('&') < 0)) {
+            return input;
+        }
         Matcher matcher = QUERY_PARAMETER.matcher(input);
-        StringBuffer result = new StringBuffer(input.length());
-        while (matcher.find()) {
+        if (!matcher.find()) return input;
+        StringBuilder result = new StringBuilder(input.length());
+        do {
             if (!isSensitiveKey(matcher.group(2))
                     || !looksLikeLiteralSecret(matcher.group(3))) {
                 matcher.appendReplacement(result, Matcher.quoteReplacement(matcher.group()));
@@ -466,7 +492,7 @@ public final class PrivacyFilter {
             matcher.appendReplacement(
                     result,
                     Matcher.quoteReplacement(matcher.group(1) + MASK));
-        }
+        } while (matcher.find());
         matcher.appendTail(result);
         return result.toString();
     }

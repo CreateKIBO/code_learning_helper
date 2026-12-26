@@ -3,7 +3,6 @@ package com.codementor.settings;
 import com.intellij.util.ui.JBUI;
 import com.codementor.model.ConnectionTester;
 import com.codementor.model.ModelEndpointValidator;
-import com.codementor.lang.SourceLanguages;
 import com.codementor.review.ReviewCoordinator;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -424,9 +423,9 @@ public final class CodeMentorConfigurable implements Configurable {
         }
     }
 
-    /** The code mentor (and its Java PSI) exists only with the Java plugin; PyCharm, GoLand and CLion have nothing to cancel. */
+    /** Code mentor now runs in IntelliJ IDEA, PyCharm, GoLand, and CLion without Java PSI. */
     private static void cancelCodeMentor(Project project) {
-        if (SourceLanguages.javaAvailable()) ReviewCoordinator.getInstance(project).cancelAll();
+        ReviewCoordinator.getInstance(project).cancelAll();
     }
 
     private void cancelConnectionTest() {
