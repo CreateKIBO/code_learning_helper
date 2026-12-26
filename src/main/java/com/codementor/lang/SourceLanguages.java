@@ -27,7 +27,7 @@ public final class SourceLanguages {
 
     /**
      * {@code true} when the Java plugin's PSI is on this plugin's class path. Classes that use Java PSI
-     * ({@link JavaSourceLanguage}, the code mentor, practice binding) must only be reached when this is true.
+     * ({@link JavaSourceLanguage}, Java project scanning, practice binding) must only be reached when this is true.
      */
     public static boolean javaAvailable() {
         return JavaProbe.AVAILABLE;

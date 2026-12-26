@@ -4,7 +4,7 @@
 
 ## 运行环境
 
-- **IDE**：IntelliJ IDEA、PyCharm、GoLand、CLion 2023.1–2026.3。Java 代码导师、绑定练习和检查练习只在 IntelliJ IDEA 中加载；跟课助手、浮动播放器和讲义在上述 IDE 中都可用。
+- **IDE**：IntelliJ IDEA、PyCharm、GoLand、CLion 2023.1–2026.3。代码导师在上述 IDE 中都可用：Java 仅在 IntelliJ IDEA 中分析，Python、Go、C 与 C++ 按文件文本分析。绑定练习和检查练习只在 IntelliJ IDEA 中加载；跟课助手、浮动播放器和讲义在上述 IDE 中都可用。
 - **源码构建**：需要 JDK 17。安装 ZIP 后使用当前 IDEA 自带的 JetBrains Runtime。
 - **浮动播放器**：Windows x64 默认使用 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已预装）。其他系统或 WebView2 不可用时，会回退到 IDEA 内置 JCEF 窗口，再不行则交给系统浏览器打开。
 - **AI 模型**：需要自行准备 OpenAI 兼容接口的 API Key（默认预填智谱 `glm-5.2`，也可切换为 DeepSeek、通义千问、OpenAI、Gemini 或任意自定义地址）。

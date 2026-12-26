@@ -261,11 +261,12 @@ public final class ZhiPuModelClient implements ReviewService {
                             context.getReviewMode(),
                             context.isTruncated(),
                             payload.projectKnowledge(),
-                            payload.learnerMemory());
-                    String maskedCode = PrivacyFilter.mask(context.getCode());
+                            payload.learnerMemory(),
+                            context.getSourceLanguage());
+                    String maskedCode = maskCode(context, context.getCode());
                     String requestBody = buildRequestBody(
                             config,
-                            PromptBuilder.buildSystemPrompt(context.getReviewMode()),
+                            PromptBuilder.buildSystemPrompt(context.getReviewMode(), context.getSourceLanguage()),
                             userPrompt,
                             true,
                             REVIEW_MAX_TOKENS);
@@ -316,18 +317,17 @@ public final class ZhiPuModelClient implements ReviewService {
                         "",
                         "修改验证失败，请稍后重试"),
                 apiKey -> {
-                    String userPrompt = PrivacyFilter.mask(
-                            PromptBuilder.buildVerificationUserPrompt(
-                                    request.getOriginalContext().getModelContext(),
-                                    request.getCurrentContext().getModelContext(),
-                                    request.getSuggestion()));
-                    String maskedCurrentContext = PrivacyFilter.mask(
-                            request.getCurrentContext().getModelContext());
-                    String maskedCurrentCode = PrivacyFilter.mask(
-                            request.getCurrentContext().getCode());
+                    ReviewContext current = request.getCurrentContext();
+                    String userPrompt = maskCode(current, PromptBuilder.buildVerificationUserPrompt(
+                            request.getOriginalContext().getModelContext(),
+                            current.getModelContext(),
+                            request.getSuggestion(),
+                            current.getSourceLanguage()));
+                    String maskedCurrentContext = maskCode(current, current.getModelContext());
+                    String maskedCurrentCode = maskCode(current, current.getCode());
                     String body = buildRequestBody(
                             config,
-                            PromptBuilder.buildVerificationSystemPrompt(),
+                            PromptBuilder.buildVerificationSystemPrompt(current.getSourceLanguage()),
                             userPrompt,
                             true);
                     return sendAndParseWithRetry(
@@ -360,17 +360,19 @@ public final class ZhiPuModelClient implements ReviewService {
                         "追问失败：",
                         "追问失败，请稍后重试"),
                 apiKey -> {
-                    String userPrompt = PrivacyFilter.mask(PromptBuilder.buildFollowUpUserPrompt(
-                            request.getContext().getModelContext(),
+                    ReviewContext followContext = request.getContext();
+                    String userPrompt = maskCode(followContext, PromptBuilder.buildFollowUpUserPrompt(
+                            followContext.getModelContext(),
                             request.getSuggestion(),
                             request.getQuestion(),
                             config.teachingLevel(),
-                            request.getContext().getJavaWebContext(),
-                            request.getContext().getProjectKnowledge(),
-                            request.getContext().getLearnerMemory()));
+                            followContext.getJavaWebContext(),
+                            followContext.getProjectKnowledge(),
+                            followContext.getLearnerMemory(),
+                            followContext.getSourceLanguage()));
                     String body = buildRequestBody(
                             config,
-                            PromptBuilder.buildFollowUpSystemPrompt(),
+                            PromptBuilder.buildFollowUpSystemPrompt(followContext.getSourceLanguage()),
                             userPrompt,
                             false);
                     return sendAndParseWithRetry(
@@ -383,6 +385,12 @@ public final class ZhiPuModelClient implements ReviewService {
                 },
                 callback::onSuccess,
                 callback::onFailure);
+    }
+
+    private static String maskCode(ReviewContext context, String value) {
+        return context != null && !context.isJava()
+                ? PrivacyFilter.maskSourceCode(value)
+                : PrivacyFilter.mask(value);
     }
 
     private void doExercise(

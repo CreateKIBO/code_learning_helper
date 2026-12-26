@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- 代码导师可在 PyCharm、GoLand、CLion 中分析 Python、Go、C 与 C++ 的选区或当前函数。发送前预览、脱敏和证据原文校验保持不变。Java 保存触发评审、项目画像、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。
+
 ## [2.0.0] - 2026-12-25
 
 - 跟课助手、浮动播放器和讲义可安装到 IntelliJ IDEA、PyCharm、GoLand 与 CLion。跟课提问可附带 Python、Go、C、C++ 的选区或光标所在函数，以及 XML、YAML、properties、Gradle、TOML、JSON 配置文件片段。Java 代码导师、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。

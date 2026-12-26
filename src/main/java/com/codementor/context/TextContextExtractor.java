@@ -92,7 +92,7 @@ public final class TextContextExtractor {
             if (function == null || function.code().isBlank()) return null;
             rawCode = function.code();
             targetName = function.qualifiedName();
-            targetIdentity = identity(language, function);
+            targetIdentity = identity(language, text, function);
             methodStart = function.startOffset();
             methodEnd = function.endOffset();
         }
@@ -162,24 +162,33 @@ public final class TextContextExtractor {
     }
 
     /**
-     * Language plus qualified name, plus the declaration header up to the body. Body edits keep the same
-     * identity; overloads stay distinct because their headers differ.
+     * Language, qualified name, and the same-name occurrence index in this file. Parameter lists, return types,
+     * Python decorators and the function body can change without changing the identity. Two functions that share
+     * a qualified name stay distinct because they occupy different source-order slots.
      */
-    static String identity(String language, FunctionTarget function) {
-        return language + ":" + function.qualifiedName() + ":" + header(language, function.code());
+    static String identity(String language, String text, FunctionTarget function) {
+        return language + ":" + function.qualifiedName() + ":" + occurrenceIndex(language, text, function);
     }
 
-    private static String header(String language, String code) {
-        String head;
+    private static int occurrenceIndex(String language, String text, FunctionTarget function) {
+        int index = 0;
         if (SourceLanguages.PYTHON.equals(language)) {
-            int newline = code.indexOf('\n');
-            head = newline < 0 ? code : code.substring(0, newline);
-        } else {
-            int brace = code.indexOf('{');
-            head = brace < 0 ? code : code.substring(0, brace);
+            for (PythonFunctions.Function candidate : PythonFunctions.functions(text)) {
+                if (!function.qualifiedName().equals(candidate.qualifiedName())) continue;
+                if (candidate.startOffset() == function.startOffset()) return index;
+                index++;
+            }
+            return 0;
         }
-        String header = head.replaceAll("\\s+", " ").trim();
-        return header.length() <= 240 ? header : header.substring(0, 240);
+        List<FunctionSpan> spans = SourceLanguages.GO.equals(language)
+                ? GoFunctions.functions(text)
+                : CFunctions.functions(text);
+        for (FunctionSpan candidate : spans) {
+            if (!function.qualifiedName().equals(candidate.qualifiedName())) continue;
+            if (candidate.startOffset() == function.startOffset()) return index;
+            index++;
+        }
+        return 0;
     }
 
     static String importSummary(String language, String text) {

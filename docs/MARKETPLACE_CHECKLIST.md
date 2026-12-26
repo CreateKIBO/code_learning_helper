@@ -69,7 +69,7 @@ Marketplace 使用 `src/main/resources/META-INF/pluginIcon.svg`。
 | Compatible IDEs | IntelliJ IDEA、PyCharm、GoLand、CLion |
 | Since / until | 231 / 263.* |
 
-描述使用 `plugin.xml` 中的英文正文，不要改成只含中文或夸大未实现的功能。Java 代码导师仅在 IntelliJ IDEA 中提供，表单和截图说明里要写清楚。
+描述使用 `plugin.xml` 中的英文正文，不要改成只含中文或夸大未实现的功能。Java 代码导师、绑定练习和检查练习仅在 IntelliJ IDEA 中提供；Python、Go、C 与 C++ 代码导师可在 PyCharm、GoLand、CLion 中使用。表单和截图说明里要写清楚。
 
 截图与链接：
 

@@ -79,13 +79,13 @@ public final class VerificationCoordinator implements Disposable {
 
         Editor editor = FileEditorManager.getInstance(project).getSelectedTextEditor();
         if (editor == null || editor.isDisposed()) {
-            failImmediately(session, suggestion, "请先打开原来评审的 Java 文件。");
+            failImmediately(session, suggestion, "请先打开原来评审的源文件。");
             return;
         }
         PsiFile psiFile = PsiDocumentManager.getInstance(project)
                 .getPsiFile(editor.getDocument());
         if (psiFile == null) {
-            failImmediately(session, suggestion, "当前编辑器不是可分析的 Java 文件。");
+            failImmediately(session, suggestion, "当前编辑器不是可分析的源文件。");
             return;
         }
 
@@ -238,10 +238,15 @@ public final class VerificationCoordinator implements Disposable {
 
     static boolean hasVerificationInputChanged(
             ReviewContext originalContext, ReviewContext currentContext) {
-        return originalContext != null
-                && currentContext != null
-                && !PrivacyFilter.mask(originalContext.getModelContext()).equals(
-                        PrivacyFilter.mask(currentContext.getModelContext()));
+        if (originalContext == null || currentContext == null) return false;
+        boolean sourceCode = !originalContext.isJava() || !currentContext.isJava();
+        String original = sourceCode
+                ? PrivacyFilter.maskSourceCode(originalContext.getModelContext())
+                : PrivacyFilter.mask(originalContext.getModelContext());
+        String current = sourceCode
+                ? PrivacyFilter.maskSourceCode(currentContext.getModelContext())
+                : PrivacyFilter.mask(currentContext.getModelContext());
+        return !original.equals(current);
     }
 
     private static void failImmediately(

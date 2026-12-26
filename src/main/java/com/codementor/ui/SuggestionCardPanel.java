@@ -488,7 +488,7 @@ final class SuggestionCardPanel extends JBPanel<SuggestionCardPanel> {
     private static javax.swing.Icon categoryIcon(Suggestion.Category category) {
         return switch (category) {
             case CORRECTNESS -> AllIcons.General.Warning;
-            case DESIGN, READABILITY, JAVAWEB -> AllIcons.General.Information;
+            case DESIGN, READABILITY, JAVAWEB, LANGUAGE_USAGE -> AllIcons.General.Information;
             case JAVA_USAGE -> AllIcons.FileTypes.Java;
         };
     }
