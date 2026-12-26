@@ -1,10 +1,10 @@
 # CodeMentor 安装与数据清理指南
 
-适用于 **CodeMentor 2.0.0**，兼容 **IntelliJ IDEA / PyCharm / GoLand / CLion 2023.1–2026.3**（`231`–`263.*`）。
+适用于 **CodeMentor 2.1.0**，兼容 **IntelliJ IDEA / PyCharm / GoLand / CLion 2023.1–2026.3**（`231`–`263.*`）。
 
 ## 运行环境
 
-- **IDE**：IntelliJ IDEA、PyCharm、GoLand、CLion 2023.1–2026.3。代码导师在上述 IDE 中都可用：Java 仅在 IntelliJ IDEA 中分析，Python、Go、C 与 C++ 按文件文本分析。绑定练习和检查练习只在 IntelliJ IDEA 中加载；跟课助手、浮动播放器和讲义在上述 IDE 中都可用。
+- **IDE**：IntelliJ IDEA、PyCharm、GoLand、CLion 2023.1–2026.3。代码导师在上述 IDE 中都可用：IntelliJ IDEA 分析 Java，也可按文件文本分析 Python、Go、C 与 C++；PyCharm、GoLand、CLion 分别分析 Python、Go 与 C/C++。Java 项目画像、保存触发评审、绑定练习和检查练习只在 IntelliJ IDEA 中加载；跟课助手、浮动播放器和讲义在上述 IDE 中都可用。
 - **源码构建**：需要 JDK 17。安装 ZIP 后使用当前 IDEA 自带的 JetBrains Runtime。
 - **浮动播放器**：Windows x64 默认使用 Microsoft Edge WebView2 Runtime（Windows 10/11 通常已预装）。其他系统或 WebView2 不可用时，会回退到 IDEA 内置 JCEF 窗口，再不行则交给系统浏览器打开。
 - **AI 模型**：需要自行准备 OpenAI 兼容接口的 API Key（默认预填智谱 `glm-5.2`，也可切换为 DeepSeek、通义千问、OpenAI、Gemini 或任意自定义地址）。
@@ -15,7 +15,7 @@
 
 1. 打开 `Settings / Preferences → Plugins`。
 2. 点击右上角齿轮图标，选择 `Install Plugin from Disk...`。
-3. 选中 `CodeMentor-2.0.0.zip` 并按提示重启 IDE。若已安装插件 ID 为 `com.codementor` 的 1.x 版本，请先按下方「升级与数据迁移」卸载旧插件。
+3. 选中 `CodeMentor-2.1.0.zip` 并按提示重启 IDE。从 `2.0.0` 升级可直接覆盖安装。若已安装插件 ID 为 `com.codementor` 的 1.x 版本，请先按下方「升级与数据迁移」卸载旧插件。
 
 ### 从源码构建
 
@@ -32,7 +32,7 @@ chmod +x ./gradlew
 ./gradlew clean test verifyPluginProjectConfiguration verifyPluginStructure buildPlugin
 ```
 
-构建完成后，安装包位于 `build/distributions/CodeMentor-2.0.0.zip`。本地调试可直接运行 `.\gradlew.bat runIde` 启动沙箱 IDEA，不影响日常环境。
+构建完成后，安装包位于 `build/distributions/CodeMentor-2.1.0.zip`。本地调试可直接运行 `.\gradlew.bat runIde` 启动沙箱 IDEA，不影响日常环境。
 
 ## 首次配置
 
@@ -71,8 +71,9 @@ chmod +x ./gradlew
 
 ## 升级与数据迁移
 
-- **从 1.x 升级到 2.0.0**：1.x 本地 ZIP 的插件 ID 是 `com.codementor`，2.0.0 改为 `io.github.createkibo.codementor`。IDE 把它们视为两个插件，不能直接覆盖安装。请先在 `Settings / Preferences → Plugins → Installed` 卸载旧版 CodeMentor 并重启，再安装 `CodeMentor-2.0.0.zip`。卸载旧插件不会删除本机数据。课程、笔记、记忆、设置和 API Key 会自动保留，因为设置文件仍是 `options/codeMentor.xml`，PasswordSafe 服务名仍是 `CodeMentor`，数据目录仍是 `codementor/`。
-- **2.0.0 之后的常规升级**：插件 ID 不变时，直接用 `Install Plugin from Disk...` 覆盖安装新版 ZIP 并重启，设置、API Key、课程库和学习记录会自动保留。
+- **从 2.0.0 升级到 2.1.0**：插件 ID 仍是 `io.github.createkibo.codementor`，可直接用 `Install Plugin from Disk...` 覆盖安装 `CodeMentor-2.1.0.zip` 并重启。设置、API Key、课程库和学习记录会自动保留。
+- **从 1.x 升级到 2.x**：1.x 本地 ZIP 的插件 ID 是 `com.codementor`，2.x 改为 `io.github.createkibo.codementor`。IDE 把它们视为两个插件，不能直接覆盖安装。请先在 `Settings / Preferences → Plugins → Installed` 卸载旧版 CodeMentor 并重启，再安装 `CodeMentor-2.1.0.zip`。卸载旧插件不会删除本机数据。课程、笔记、记忆、设置和 API Key 会自动保留，因为设置文件仍是 `options/codeMentor.xml`，PasswordSafe 服务名仍是 `CodeMentor`，数据目录仍是 `codementor/`。
+- **2.1.0 之后的常规升级**：插件 ID 不变时，直接用 `Install Plugin from Disk...` 覆盖安装新版 ZIP 并重启，设置、API Key、课程库和学习记录会自动保留。
 - **从 1.4 / 1.5 升级**：旧版本把课程进度保存在各项目的 `.idea/workspace.xml` 中；首次用 1.6+ 打开旧项目时，会自动合并到全局共享课程库（`codementor/courses/`）。若同一门课在多个旧项目里有冲突的笔记/字幕，会保留在「其他版本」里供切换；若有多个续学位置，会在顶部提示选择一次。
 
 ## 卸载与彻底清理数据

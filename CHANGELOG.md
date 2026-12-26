@@ -1,8 +1,10 @@
 # Changelog
 
-## [Unreleased]
+## [2.1.0] - 2026-12-26
 
-- 代码导师可在 PyCharm、GoLand、CLion 中分析 Python、Go、C 与 C++ 的选区或当前函数。发送前预览、脱敏和证据原文校验保持不变。Java 保存触发评审、项目画像、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。
+- 代码导师与 Java PSI 解耦，开放至 IntelliJ IDEA、PyCharm、GoLand 与 CLion，支持分析 Python、Go、C 与 C++ 的选区或当前函数（评审、解释、下一步指导、追问及改后原地验证）。
+- 非 Java 函数采用基于「语言 + 限定名 + 同名序号」的稳定身份，改参数、返回类型或 Python 装饰器后仍可原地验证。提供多语言独立防串语言提示词与「语言用法（`LANGUAGE_USAGE`）」分类。非 Java 发送预览与模型请求统一走源码级脱敏（含 C/C++ `#define` 密钥）。
+- Java 保存触发评审、项目画像、绑定练习和检查练习仍仅在 IntelliJ IDEA 中加载。插件 ID 保持 `io.github.createkibo.codementor`，从 `2.0.0` 可直接覆盖升级。
 
 ## [2.0.0] - 2026-12-25
 

@@ -71,9 +71,16 @@ intellijPlatform {
         name = providers.gradleProperty("pluginName")
         version = providers.gradleProperty("pluginVersion")
         changeNotes = """
+            <h3>2.1.0 — 2026-12-26</h3>
+            <ul>
+                <li>The code mentor can now explain, review, suggest the next step, follow up, and verify in place for Python, Go, C, and C++. It works in PyCharm, GoLand, CLion, and for non-Java files opened in IntelliJ IDEA.</li>
+                <li>Non-Java analysis extracts the current function or selection as plain text and keeps a stable target identity. Prompts are language-specific, suggestions can use the LANGUAGE_USAGE category, and source-level masking covers secrets, including C/C++ #define values.</li>
+                <li>Java PSI analysis, save-triggered review, the project profile, bound exercises, and exercise checks still load only in IntelliJ IDEA.</li>
+                <li>The plugin ID stays io.github.createkibo.codementor. You can install 2.1.0 over 2.0.0. If you installed a 1.x ZIP whose ID was com.codementor, uninstall that build, then install 2.1.0.</li>
+            </ul>
             <h3>2.0.0 — 2026-12-25</h3>
             <ul>
-                <li>The course assistant, floating player, handouts, and code mentor now run in IntelliJ IDEA, PyCharm, GoLand, and CLion. The mentor can review a Python, Go, C, or C++ selection or the function at the caret. Course questions can attach those snippets, plus XML, YAML, properties, Gradle, TOML, and JSON snippets.</li>
+                <li>The course assistant, floating player, and handouts now run in IntelliJ IDEA, PyCharm, GoLand, and CLion. Course questions can attach a Python, Go, C, or C++ selection or the function at the caret, plus XML, YAML, properties, Gradle, TOML, and JSON snippets.</li>
                 <li>Generate lesson study points from the bound handouts. Playing a lesson through to the end marks it watched.</li>
                 <li>Import a single public HTTPS page or file, including public Feishu documents. Optional AI handout notes are previewed first and saved only after the source quotes are checked.</li>
                 <li>Export learner memory, course notes, study points, confirmed handout notes, and weak points as local JSON or Markdown.</li>
