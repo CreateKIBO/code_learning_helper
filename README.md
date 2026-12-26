@@ -3,7 +3,7 @@
   <h1>CodeMentor</h1>
   <p><strong>无需配 AI、开箱即用的浮动跟课播放器，以及多语言代码导师</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-2.0.0-2ea44f" alt="Version 2.0.0" />
+    <img src="https://img.shields.io/badge/version-2.1.0-2ea44f" alt="Version 2.1.0" />
     <img src="https://img.shields.io/badge/IDEA%20%2F%20PyCharm%20%2F%20GoLand%20%2F%20CLion-2023.1%E2%80%932026.3-087cfa" alt="IntelliJ IDEA, PyCharm, GoLand, CLion 2023.1–2026.3" />
     <img src="https://img.shields.io/badge/Java-17%2B-orange" alt="Java 17+" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 License" /></a>
@@ -25,14 +25,14 @@
 
 ## 简介
 
-CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **多语言代码导师** 放在同一套本机学习工具里。打开 **CodeMentor** 后，可在「跟课助手」中导入课程、记笔记，并切换到「代码导师」。
+CodeMentor 2.1.0 把 **无需配置 AI 的浮动跟课播放器** 和 **多语言代码导师** 放在同一套本机学习工具里。打开 **CodeMentor** 后，可在「跟课助手」中导入课程、记笔记，并切换到「代码导师」。
 
 - **跟课助手**：支持导入 B 站课程与本地视频文件夹，在独立浮动窗口中边看课边记时间点笔记。观看进度、笔记、字幕与问答在同一台机器的多个项目间共享。
 - **代码导师**：在 IntelliJ IDEA、PyCharm、GoLand、CLion 中提供。围绕当前 Java、Python、Go、C 或 C++ 函数或选区做逐段讲解、代码评审、下一步思路与追问；改完代码可原地校验，不替你改写整个工程。Java 项目画像、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。
 
 > 只看课、记笔记、导入本地视频或讲义时，**无需配置 AI 模型**。
 
-从旧版 `1.x` 本地 ZIP（插件 ID `com.codementor`）升级到 `2.0.0`（`io.github.createkibo.codementor`）时，请先卸载旧插件再安装新包。本机课程、笔记、记忆、设置与 API Key 会自动保留。详见 [安装与数据清理指南](docs/INSTALL.md)。
+从 `2.0.0` 升级到 `2.1.0` 可直接覆盖安装。从旧版 `1.x` 本地 ZIP（插件 ID `com.codementor`）升级到 `2.x`（`io.github.createkibo.codementor`）时，请先卸载旧插件再安装新包。本机课程、笔记、记忆、设置与 API Key 会自动保留。详见 [安装与数据清理指南](docs/INSTALL.md)。
 
 ---
 
@@ -48,9 +48,10 @@ CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **多语�
 |------|:-------------:|:-------:|:------:|:-----:|
 | 浮动跟课播放器、课程进度与笔记 | 支持 | 支持 | 支持 | 支持 |
 | 讲义导入、本集学习重点、可选 AI 讲义记忆 | 支持 | 支持 | 支持 | 支持 |
-| 跟课提问附带当前语言选区或函数 | Java | Python | Go | C / C++ |
+| 跟课提问附带当前语言选区或函数 | Java；也可附带 Python / Go / C / C++ | Python | Go | C / C++ |
 | 跟课提问附带配置文件片段 | 支持 | 支持 | 支持 | 支持 |
-| 代码导师（当前 IDE 的主要语言） | Java | Python | Go | C / C++ |
+| 代码导师 | Java；也可按文本分析 Python / Go / C / C++ | Python | Go | C / C++ |
+| Java 项目画像、保存触发评审 | 支持 | 不提供 | 不提供 | 不提供 |
 | 绑定练习、检查练习 | 支持 | 不提供 | 不提供 | 不提供 |
 | 双层学习者记忆与 JSON / Markdown 导出 | 支持 | 支持 | 支持 | 支持 |
 
@@ -89,15 +90,15 @@ CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **多语�
 
 ### 1. 代码导师（编辑器内学习）
 
-将光标置于当前函数内，或选中一段代码，即可通过快捷键或右键菜单发起学习。IntelliJ IDEA 分析 Java；PyCharm、GoLand、CLion 分别分析 Python、Go 与 C/C++。项目画像、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。
+将光标置于当前函数内，或选中一段代码，即可通过快捷键或右键菜单发起学习。IntelliJ IDEA 分析 Java，也可按文本分析 Python、Go、C 与 C++；PyCharm、GoLand、CLion 分别分析 Python、Go 与 C/C++。项目画像、保存触发评审、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。
 
 | 功能 | 入口 / 快捷键 | 说明 |
 |------|---------------|------|
 | **评审代码** | `Alt+M` / 右键菜单 | 给出整体评价和最多 3 条可落地建议，附代码原文、思考提示与下一步动作 |
 | **解释代码** | `Alt+Shift+M` / 右键菜单 | 按执行顺序逐段讲解逻辑与设计原因，支持一键定位到对应代码行 |
 | **下一步怎么写** | 右键菜单 / 侧栏 | 可输入当前目标，只给当下这一步要写什么和验收标准，不直接贴完整答案 |
-| **带着问题问导师** | 右键菜单 / 侧栏 | 针对选中代码或当前方法直接提具体问题 |
-| **修改验证与追问** | 建议卡片底部 | 改完完整方法后可原地验证是否解决，也可继续追问换种讲法或要小例子 |
+| **带着问题问导师** | 右键菜单 / 侧栏 | 针对选中代码或当前函数或方法直接提具体问题 |
+| **修改验证与追问** | 建议卡片底部 | 改完完整函数或方法后可原地验证是否解决，也可继续追问换种讲法或要小例子 |
 | **项目画像（可选）** | 首次使用时询问 / 侧栏管理 | 经授权后在本机扫描项目 Java 类与方法签名（不含方法体），让讲解贴合项目分层与写法 |
 | **薄弱点复习与练习** | 侧栏「生成小练习」/「更多…」 | 汇总常错知识点，支持导出 Markdown 复习清单或生成分步提示小练习 |
 
@@ -147,9 +148,9 @@ CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **多语�
 
 ### 安装插件
 
-1. 从 [Releases](https://github.com/CreateKIBO/code_learning_helper/releases) 下载最新离线包 `CodeMentor-2.0.0.zip`（或按下方[开发者指南](#开发者指南)自行构建）。
+1. 从 [Releases](https://github.com/CreateKIBO/code_learning_helper/releases) 下载最新离线包 `CodeMentor-2.1.0.zip`（或按下方[开发者指南](#开发者指南)自行构建）。
 2. 在 IDE 中打开 `Settings / Preferences → Plugins`，点击右上角 `⚙` 选择 **Install Plugin from Disk...**。
-3. 选中下载的 ZIP 文件，按提示重启 IDE。若本机已安装插件 ID 为 `com.codementor` 的 1.x 版本，请先卸载并重启，再安装 2.0.0。
+3. 选中下载的 ZIP 文件，按提示重启 IDE。从 `2.0.0` 升级可直接覆盖安装。若本机已安装插件 ID 为 `com.codementor` 的 1.x 版本，请先卸载并重启，再安装 2.1.0。
 
 ### 配置模型（可选）
 
@@ -163,7 +164,7 @@ CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **多语�
 
 ### 快速上手
 
-1. **辅导代码**：在 Java 编辑器中将光标放进方法或选中代码，按 `Alt+Shift+M` 解释代码，或按 `Alt+M` 评审代码。
+1. **辅导代码**：在支持的源文件中将光标放进当前函数或方法，或选中代码，按 `Alt+Shift+M` 解释代码，或按 `Alt+M` 评审代码。IntelliJ IDEA 分析 Java，也可按文本分析 Python、Go、C 与 C++；PyCharm、GoLand、CLion 分别分析 Python、Go 与 C/C++。
 2. **跟着课程学习**：切到侧栏「跟课助手」，点「添加」导入 B 站链接或本地视频文件夹，再点「继续学习」打开浮动播放器。
 
 ---
@@ -223,7 +224,7 @@ GitHub Actions 用 Plugin Verifier 分别检查各 IDEA 功能版本线，并抽
 
 已有目标 IDE 时，可用 `-PverificationIdePath=<IDEA 安装目录>` 验证本机安装。
 
-构建完成后，离线安装包生成在 `build/distributions/CodeMentor-2.0.0.zip`。启动独立沙箱 IDEA 调试：
+构建完成后，离线安装包生成在 `build/distributions/CodeMentor-2.1.0.zip`。启动独立沙箱 IDEA 调试：
 
 ```powershell
 .\gradlew.bat runIde
@@ -234,7 +235,7 @@ GitHub Actions 用 Plugin Verifier 分别检查各 IDEA 功能版本线，并抽
 ```text
 src/main/java/com/codementor/
 ├── action/      编辑器右键、快捷键与保存触发监听
-├── context/     Java PSI 上下文提取与 IDE 诊断收集
+├── context/     Java PSI 与 Python / Go / C / C++ 文本上下文提取、IDE 诊断收集
 ├── course/      共享课程库、B 站与本地视频课程解析、字幕解析与练习状态
 ├── history/     本机学习事件日志、统计聚合与 Markdown 导出
 ├── javaweb/     JavaWeb 分层识别与项目规则读取

@@ -3,7 +3,7 @@
   <h1>CodeMentor</h1>
   <p><strong>A zero-config floating course player, plus a multilingual code mentor</strong></p>
   <p>
-    <img src="https://img.shields.io/badge/version-2.0.0-2ea44f" alt="Version 2.0.0" />
+    <img src="https://img.shields.io/badge/version-2.1.0-2ea44f" alt="Version 2.1.0" />
     <img src="https://img.shields.io/badge/IDEA%20%2F%20PyCharm%20%2F%20GoLand%20%2F%20CLion-2023.1%E2%80%932026.3-087cfa" alt="IntelliJ IDEA, PyCharm, GoLand, CLion 2023.1–2026.3" />
     <img src="https://img.shields.io/badge/Java-17%2B-orange" alt="Java 17+" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0 License" /></a>
@@ -25,11 +25,11 @@
 
 ## Overview
 
-CodeMentor 2.0.0 is a local learning plugin for IntelliJ IDEA, PyCharm, GoLand, and CLion. The floating course player and course assistant work without an AI model. The same tool window also provides a code mentor that explains, reviews, and verifies the current Java, Python, Go, C, or C++ function or selection. It does not rewrite the project for you.
+CodeMentor 2.1.0 is a local learning plugin for IntelliJ IDEA, PyCharm, GoLand, and CLion. The floating course player and course assistant work without an AI model. The same tool window also provides a code mentor that explains, reviews, and verifies the current Java, Python, Go, C, or C++ function or selection. It does not rewrite the project for you.
 
 Watching a course, taking notes, and importing local videos or handouts do not require a model endpoint or an API key.
 
-If you installed a 1.x ZIP whose plugin ID was `com.codementor`, uninstall that build before installing 2.0.0 (`io.github.createkibo.codementor`). Courses, notes, learner memory, settings, and the API key stay in the same local folders. See [docs/INSTALL.md](docs/INSTALL.md).
+Upgrading from 2.0.0 is an in-place install of 2.1.0. If you installed a 1.x ZIP whose plugin ID was `com.codementor`, uninstall that build before installing 2.1.0 (`io.github.createkibo.codementor`). Courses, notes, learner memory, settings, and the API key stay in the same local folders. See [docs/INSTALL.md](docs/INSTALL.md).
 
 ---
 
@@ -80,9 +80,10 @@ Default player shortcuts, all remappable under `Keymap → Plug-ins → CodeMent
 |------------|:-------------:|:-------:|:------:|:-----:|
 | Floating player, course progress, and notes | Yes | Yes | Yes | Yes |
 | Handouts, lesson study points, optional AI handout memory | Yes | Yes | Yes | Yes |
-| Course question can attach the current selection or function | Java | Python | Go | C / C++ |
+| Course question can attach the current selection or function | Java; also Python / Go / C / C++ | Python | Go | C / C++ |
 | Course question can attach a config-file snippet | Yes | Yes | Yes | Yes |
-| Code mentor for the IDE's main language | Java | Python | Go | C / C++ |
+| Code mentor | Java; also text analysis of Python / Go / C / C++ | Python | Go | C / C++ |
+| Java project profile and review on save | Yes | No | No | No |
 | Bound exercises and exercise checks | Yes | No | No | No |
 | Dual-layer learner memory and JSON / Markdown export | Yes | Yes | Yes | Yes |
 
@@ -92,15 +93,15 @@ Supported builds are 2023.1–2026.3 (`231`–`263.*`).
 
 ## Code Mentor
 
-Available in IntelliJ IDEA, PyCharm, GoLand, and CLion. Place the caret in a function, or select code, then use a shortcut or the editor context menu. Java analysis, the project profile, bound exercises, and exercise checks stay in IntelliJ IDEA.
+Available in IntelliJ IDEA, PyCharm, GoLand, and CLion. Place the caret in a function, or select code, then use a shortcut or the editor context menu. IntelliJ IDEA analyzes Java and can also analyze Python, Go, C, and C++ as text. PyCharm, GoLand, and CLion analyze Python, Go, and C/C++ respectively. The Java project profile, review on save, bound exercises, and exercise checks stay in IntelliJ IDEA.
 
 | Action | Entry | What it does |
 |--------|-------|--------------|
 | Review code | `Alt+M` | Overall assessment and up to three suggestions, each with a source excerpt, a prompt, and a next step |
 | Explain code | `Alt+Shift+M` | Walks through the logic in execution order and can jump to the cited lines |
 | Next step | Context menu / sidebar | One small task and its acceptance check, without pasting a full solution |
-| Ask about this code | Context menu / sidebar | A specific question about the selection or current method |
-| Verify and follow up | Suggestion card | Rechecks a full method after you edit it, or asks for another explanation |
+| Ask about this code | Context menu / sidebar | A specific question about the selection or current function or method |
+| Verify and follow up | Suggestion card | Rechecks a full function or method after you edit it, or asks for another explanation |
 | Project profile | Asked once / sidebar | After consent, scans local Java class and method signatures, not method bodies |
 | Weak-point review | Sidebar | Summarizes recurring topics and can export a Markdown review list or generate a hinted exercise |
 
@@ -158,9 +159,9 @@ Full network and cleanup details are in [PRIVACY.md](PRIVACY.md) and [docs/INSTA
 
 Install a release ZIP:
 
-1. Download `CodeMentor-2.0.0.zip` from [Releases](https://github.com/CreateKIBO/code_learning_helper/releases), or build it from source.
+1. Download `CodeMentor-2.1.0.zip` from [Releases](https://github.com/CreateKIBO/code_learning_helper/releases), or build it from source.
 2. Open `Settings / Preferences → Plugins`, then **Install Plugin from Disk...**.
-3. Select the ZIP and restart the IDE. Uninstall a 1.x build with plugin ID `com.codementor` first.
+3. Select the ZIP and restart the IDE. Upgrading from 2.0.0 is an in-place install. Uninstall a 1.x build with plugin ID `com.codementor` first.
 
 AI features are optional. Configure them under `Settings / Preferences → Tools → CodeMentor`: choose a provider preset or a custom endpoint, store the API key, then run **Test connection**.
 
@@ -179,7 +180,7 @@ chmod +x ./gradlew
 ./gradlew clean test verifyPluginProjectConfiguration verifyPluginStructure buildPlugin
 ```
 
-The ZIP is written to `build/distributions/CodeMentor-2.0.0.zip`. To check one IDE:
+The ZIP is written to `build/distributions/CodeMentor-2.1.0.zip`. To check one IDE:
 
 ```bash
 ./gradlew verifyPlugin -PverificationIde=GO:2024.1
