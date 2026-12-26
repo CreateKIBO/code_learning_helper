@@ -127,6 +127,12 @@ public final class PromptBuilder {
         };
     }
 
+    /** Empty language keeps the Java prompts byte-identical. */
+    public static String buildSystemPrompt(@NotNull ReviewMode mode, String sourceLanguage) {
+        if (!MultilangMentorPrompts.applies(sourceLanguage)) return buildSystemPrompt(mode);
+        return MultilangMentorPrompts.systemPrompt(mode, sourceLanguage);
+    }
+
     private static String buildNextStepSystemPrompt() {
         return """
                 你是一位 Java / JavaWeb 学习导师。用户希望知道基于当前代码，下一步该如何亲手编写。
@@ -345,6 +351,24 @@ public final class PromptBuilder {
                 .toString();
     }
 
+    public static String buildUserPrompt(
+            @NotNull String code,
+            @NotNull CodeMentorSettings.TeachingLevel level,
+            @NotNull JavaWebContext javaWebContext,
+            @NotNull String projectRules,
+            @NotNull ReviewMode mode,
+            boolean contextTruncated,
+            @NotNull String projectKnowledge,
+            @NotNull String learnerMemory,
+            String sourceLanguage) {
+        if (!MultilangMentorPrompts.applies(sourceLanguage)) {
+            return buildUserPrompt(
+                    code, level, javaWebContext, projectRules, mode, contextTruncated, projectKnowledge, learnerMemory);
+        }
+        return MultilangMentorPrompts.userPrompt(
+                code, level, projectRules, mode, contextTruncated, learnerMemory, sourceLanguage);
+    }
+
     /** 修改验证使用的独立 system prompt，只判断一条原建议，避免顺带提出新问题。 */
     public static String buildVerificationSystemPrompt() {
         return """
@@ -364,6 +388,11 @@ public final class PromptBuilder {
                 """.formatted(MIN_NORMALIZED_EVIDENCE_CHARS, MAX_NORMALIZED_EVIDENCE_CHARS);
     }
 
+    public static String buildVerificationSystemPrompt(String sourceLanguage) {
+        if (!MultilangMentorPrompts.applies(sourceLanguage)) return buildVerificationSystemPrompt();
+        return MultilangMentorPrompts.verificationSystemPrompt(sourceLanguage);
+    }
+
     public static String buildVerificationUserPrompt(@NotNull String originalCode,
                                                      @NotNull String currentCode,
                                                      @NotNull Suggestion suggestion) {
@@ -373,6 +402,14 @@ public final class PromptBuilder {
                                 + "验证标准：" + fallbackCriteria(suggestion))
                 + "\n\n" + dataBlock("ORIGINAL_CODE", originalCode)
                 + "\n\n" + dataBlock("CURRENT_CODE", currentCode);
+    }
+
+    public static String buildVerificationUserPrompt(
+            @NotNull String originalCode,
+            @NotNull String currentCode,
+            @NotNull Suggestion suggestion,
+            String sourceLanguage) {
+        return buildVerificationUserPrompt(originalCode, currentCode, suggestion);
     }
 
     private static String fallbackCriteria(Suggestion suggestion) {
@@ -395,6 +432,11 @@ public final class PromptBuilder {
                 最后用一个简短自测问题确认学习者是否理解。
                 输出纯文本，不使用 JSON。
                 """.formatted(PROJECT_KNOWLEDGE_RULE);
+    }
+
+    public static String buildFollowUpSystemPrompt(String sourceLanguage) {
+        if (!MultilangMentorPrompts.applies(sourceLanguage)) return buildFollowUpSystemPrompt();
+        return MultilangMentorPrompts.followUpSystemPrompt(sourceLanguage);
     }
 
     public static String buildFollowUpUserPrompt(String code,
@@ -455,6 +497,23 @@ public final class PromptBuilder {
                 + "\n\n" + dataBlock("USER_QUESTION", question);
     }
 
+    public static String buildFollowUpUserPrompt(
+            String code,
+            Suggestion suggestion,
+            String question,
+            CodeMentorSettings.TeachingLevel teachingLevel,
+            JavaWebContext javaWebContext,
+            String projectKnowledge,
+            String learnerMemory,
+            String sourceLanguage) {
+        if (!MultilangMentorPrompts.applies(sourceLanguage)) {
+            return buildFollowUpUserPrompt(
+                    code, suggestion, question, teachingLevel, javaWebContext, projectKnowledge, learnerMemory);
+        }
+        return MultilangMentorPrompts.followUpUserPrompt(
+                code, suggestion, question, teachingLevel, learnerMemory, sourceLanguage);
+    }
+
     public static String buildExerciseSystemPrompt() {
         return """
                 你是一位 Java 学习导师。请围绕一个指定的薄弱知识点，生成一道 10~20 分钟可完成的小练习。
@@ -488,7 +547,7 @@ public final class PromptBuilder {
         return dataBlock("LEARNER_MEMORY", learnerMemory) + "\n" + LEARNER_MEMORY_RULE;
     }
 
-    private static String dataBlock(String label, String value) {
+    static String dataBlock(String label, String value) {
         String safeValue = value == null
                 ? ""
                 : value.replace(DATA_BOUNDARY, "CODEMENTOR_DATA_REMOVED");
@@ -497,7 +556,7 @@ public final class PromptBuilder {
                 + "\n<<<" + DATA_BOUNDARY + "_END_" + label + ">>>";
     }
 
-    private static String levelLabel(CodeMentorSettings.TeachingLevel level) {
+    static String levelLabel(CodeMentorSettings.TeachingLevel level) {
         return level.getDisplayName();
     }
 

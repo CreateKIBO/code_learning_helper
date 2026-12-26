@@ -1,7 +1,7 @@
 <div align="center">
   <img src="src/main/resources/META-INF/pluginIcon.svg" width="72" height="72" alt="CodeMentor Logo" />
   <h1>CodeMentor</h1>
-  <p><strong>无需配 AI、开箱即用的浮动跟课播放器，以及 IntelliJ IDEA 中的 Java 代码导师</strong></p>
+  <p><strong>无需配 AI、开箱即用的浮动跟课播放器，以及多语言代码导师</strong></p>
   <p>
     <img src="https://img.shields.io/badge/version-2.0.0-2ea44f" alt="Version 2.0.0" />
     <img src="https://img.shields.io/badge/IDEA%20%2F%20PyCharm%20%2F%20GoLand%20%2F%20CLion-2023.1%E2%80%932026.3-087cfa" alt="IntelliJ IDEA, PyCharm, GoLand, CLion 2023.1–2026.3" />
@@ -25,10 +25,10 @@
 
 ## 简介
 
-CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **IntelliJ IDEA 中的 Java 代码导师** 放在同一套本机学习工具里。打开 **CodeMentor** 后，可在「跟课助手」中导入课程、记笔记；在 IntelliJ IDEA 中还可切换到「代码导师」。
+CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **多语言代码导师** 放在同一套本机学习工具里。打开 **CodeMentor** 后，可在「跟课助手」中导入课程、记笔记，并切换到「代码导师」。
 
 - **跟课助手**：支持导入 B 站课程与本地视频文件夹，在独立浮动窗口中边看课边记时间点笔记。观看进度、笔记、字幕与问答在同一台机器的多个项目间共享。
-- **代码导师**：仅在 IntelliJ IDEA 中提供。围绕当前 Java 方法或选区做逐段讲解、代码评审、下一步思路与追问；改完代码可原地校验，不替你改写整个工程。
+- **代码导师**：在 IntelliJ IDEA、PyCharm、GoLand、CLion 中提供。围绕当前 Java、Python、Go、C 或 C++ 函数或选区做逐段讲解、代码评审、下一步思路与追问；改完代码可原地校验，不替你改写整个工程。Java 项目画像、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。
 
 > 只看课、记笔记、导入本地视频或讲义时，**无需配置 AI 模型**。
 
@@ -50,7 +50,8 @@ CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **IntelliJ
 | 讲义导入、本集学习重点、可选 AI 讲义记忆 | 支持 | 支持 | 支持 | 支持 |
 | 跟课提问附带当前语言选区或函数 | Java | Python | Go | C / C++ |
 | 跟课提问附带配置文件片段 | 支持 | 支持 | 支持 | 支持 |
-| Java 代码导师、绑定练习、检查练习 | 支持 | 不提供 | 不提供 | 不提供 |
+| 代码导师（当前 IDE 的主要语言） | Java | Python | Go | C / C++ |
+| 绑定练习、检查练习 | 支持 | 不提供 | 不提供 | 不提供 |
 | 双层学习者记忆与 JSON / Markdown 导出 | 支持 | 支持 | 支持 | 支持 |
 
 兼容范围为上述 IDE 的 2023.1–2026.3。
@@ -88,7 +89,7 @@ CodeMentor 2.0.0 把 **无需配置 AI 的浮动跟课播放器** 和 **IntelliJ
 
 ### 1. 代码导师（编辑器内学习）
 
-将光标置于任意 Java 方法内，或选中一段代码，即可通过快捷键或右键菜单发起学习：
+将光标置于当前函数内，或选中一段代码，即可通过快捷键或右键菜单发起学习。IntelliJ IDEA 分析 Java；PyCharm、GoLand、CLion 分别分析 Python、Go 与 C/C++。项目画像、绑定练习和检查练习仍只在 IntelliJ IDEA 中提供。
 
 | 功能 | 入口 / 快捷键 | 说明 |
 |------|---------------|------|

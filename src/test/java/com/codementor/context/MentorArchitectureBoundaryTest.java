@@ -18,7 +18,24 @@ class MentorArchitectureBoundaryTest {
             "src/main/java/com/codementor/context/MentorContextExtractor.java",
             "src/main/java/com/codementor/review/ReviewCoordinator.java",
             "src/main/java/com/codementor/review/VerificationCoordinator.java",
-            "src/main/java/com/codementor/review/ExpiryWatcher.java");
+            "src/main/java/com/codementor/review/FollowUpCoordinator.java",
+            "src/main/java/com/codementor/review/ExpiryWatcher.java",
+            "src/main/java/com/codementor/action/AbstractMentorAction.java",
+            "src/main/java/com/codementor/action/MentorTargets.java",
+            "src/main/java/com/codementor/action/ReviewAction.java",
+            "src/main/java/com/codementor/action/ExplainAction.java",
+            "src/main/java/com/codementor/action/NextStepAction.java",
+            "src/main/java/com/codementor/action/AskAction.java",
+            "src/main/java/com/codementor/model/PromptBuilder.java",
+            "src/main/java/com/codementor/model/MultilangMentorPrompts.java",
+            "src/main/java/com/codementor/model/ZhiPuModelClient.java",
+            "src/main/java/com/codementor/ui/MentorToolWindowFactory.java",
+            "src/main/java/com/codementor/ui/MentorToolWindowPanel.java",
+            "src/main/java/com/codementor/ui/EditorLocator.java",
+            "src/main/java/com/codementor/context/EvidenceLocator.java",
+            "src/main/java/com/codementor/privacy/OutboundRequestGuard.java",
+            "src/main/java/com/codementor/privacy/SendPreviewFormatter.java",
+            "src/main/java/com/codementor/privacy/MaskedReviewPayload.java");
 
     private static final List<String> JAVA_PSI = List.of(
             "com.intellij.psi.PsiJavaFile",

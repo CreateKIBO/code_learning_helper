@@ -4,11 +4,12 @@ import com.codementor.learning.memory.LearnerMemoryService;
 import com.codementor.history.LearningHistoryService;
 import com.codementor.history.KnowledgeReminder;
 import com.codementor.practice.Exercise;
+import com.codementor.lang.SourceLanguages;
 import com.codementor.practice.ExerciseCoordinator;
 import com.codementor.practice.ExerciseResult;
 import com.codementor.model.ModelRequestConfig;
-import com.codementor.project.ProjectKnowledgeService;
 import com.codementor.review.GuideStep;
+import com.codementor.review.ReviewContext;
 import com.codementor.review.ReviewSession;
 import com.codementor.review.ReviewCoordinator;
 import com.codementor.review.ReviewMode;
@@ -100,9 +101,9 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     private final JBLabel statusLabel = new JBLabel();
     /** 项目画像状态：让用户随时知道导师是“只看当前文件”还是“记得整个项目”。 */
     private final JBLabel knowledgeLabel = new JBLabel();
-    /** 构造时缓存，理由同 {@link #session}。 */
-    private final ProjectKnowledgeService knowledgeService;
-    private final ProjectKnowledgeService.Listener knowledgeListener = this::onKnowledgeChanged;
+    /** 仅在有 Java 插件时创建；非 Java IDE 保持 null，避免加载项目画像扫描器。 */
+    private final MentorKnowledgeSession knowledgeSession;
+    private final boolean javaMentorExtras;
     private final AsyncProcessIcon activityIndicator =
             new AsyncProcessIcon("CodeMentor background activity");
     private final JButton reReviewButton = new JButton("重新评审");
@@ -135,15 +136,15 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         super(true);
         this.project = project;
         this.session = ReviewSession.getInstance(project);
-        this.knowledgeService = ProjectKnowledgeService.getInstance(project);
+        this.javaMentorExtras = SourceLanguages.javaAvailable();
+        this.knowledgeSession = javaMentorExtras
+                ? JavaMentorSupport.open(project, this::onKnowledgeChanged)
+                : null;
         setupUi();
 
         // 订阅会话变化（回调约定在 EDT，安全更新 UI）
         session.addListener(sessionListener);
-        knowledgeService.addListener(knowledgeListener);
         render();
-        // 已授权时把上次记住的项目画像读回来，并在后台刷新。
-        knowledgeService.warmUp();
     }
 
     /**
@@ -158,7 +159,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         cancel(clearHistoryFuture);
         // 项目关闭时服务容器可能先于本面板销毁；直接用缓存引用退订，不做服务查找。
         session.removeListener(sessionListener);
-        knowledgeService.removeListener(knowledgeListener);
+        if (knowledgeSession != null) knowledgeSession.dispose();
         cardsPanel.removeAll();
         if (!activityIndicator.isDisposed()) activityIndicator.dispose();
     }
@@ -189,7 +190,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         privacyItem.setToolTipText("撤销发送授权或清空本机学习记录");
         privacyItem.addActionListener(e -> showPrivacyAndData());
         knowledgeItem.setToolTipText("管理项目扫描授权，查看、刷新或删除项目画像");
-        knowledgeItem.addActionListener(e -> ProjectKnowledgeDialogs.manage(project));
+        knowledgeItem.addActionListener(e -> openProjectKnowledge());
         learnerMemoryItem.setToolTipText("查看我的卡点、切换「附带学习记忆」或清除学习者记忆");
         learnerMemoryItem.addActionListener(e -> new LearnerMemoryDialog(project).show());
         knowledgeLabel.setForeground(JBColor.GRAY);
@@ -200,11 +201,13 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
             @Override
             public void mouseClicked(MouseEvent event) {
                 if (disposed || project.isDisposed()) return;
-                ProjectKnowledgeDialogs.manage(project);
+                openProjectKnowledge();
             }
         });
         settingsItem.addActionListener(e -> openSettings());
-        moreButton.setToolTipText("提问、项目画像、发送预览、统计、导出、隐私和设置");
+        moreButton.setToolTipText(javaMentorExtras
+                ? "提问、项目画像、发送预览、统计、导出、隐私和设置"
+                : "提问、发送预览、统计、导出、隐私和设置");
         moreButton.addActionListener(e -> showMoreMenu());
 
         // 头部依次显示目标、状态和分层动作，适配窄侧栏。
@@ -223,7 +226,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         updateActivityDescription("CodeMentor 当前没有后台任务");
         statusLine.add(activityIndicator, BorderLayout.EAST);
         headerLine.add(statusLine, BorderLayout.CENTER);
-        headerLine.add(knowledgeLabel, BorderLayout.SOUTH);
+        if (javaMentorExtras) headerLine.add(knowledgeLabel, BorderLayout.SOUTH);
 
         JPanel topPanel = new JPanel(new BorderLayout());
         topPanel.setBorder(JBUI.Borders.customLineBottom(JBColor.border()));
@@ -232,10 +235,10 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         topActions.setBorder(JBUI.Borders.empty(0, 10, 8, 10));
         topActions.add(reReviewButton);
         topActions.add(switchModeButton);
-        askButton.setToolTipText("针对当前 Java 选区或方法提问");
+        askButton.setToolTipText("针对当前选区或函数提问");
         askButton.addActionListener(event -> triggerAction(ASK_ACTION_ID));
         topActions.add(askButton);
-        topActions.add(exerciseButton);
+        if (javaMentorExtras) topActions.add(exerciseButton);
         topActions.add(moreButton);
         topPanel.add(topActions, BorderLayout.SOUTH);
         // 按钮初始不显示，等评审成功/过期/失败时才出现
@@ -268,9 +271,22 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
     }
 
     private void refreshKnowledgeLabel() {
-        if (disposed || project.isDisposed()) return;
-        knowledgeLabel.setText(knowledgeService.statusText());
+        if (disposed || project.isDisposed() || knowledgeSession == null) return;
+        knowledgeLabel.setText(knowledgeSession.statusText());
         knowledgeLabel.setToolTipText("点击管理读取授权和已记住的项目画像（也可在“更多… → 项目画像…”打开）");
+    }
+
+    private void openProjectKnowledge() {
+        if (knowledgeSession != null) knowledgeSession.openManager();
+    }
+
+    private String idleContextLabel() {
+        return javaMentorExtras ? "Java / JavaWeb 代码学习助手" : "Python / Go / C / C++ 代码学习助手";
+    }
+
+    private static String contextRole(ReviewContext context, String javaRole) {
+        if (context != null && !context.isJava()) return context.getSourceLanguage();
+        return javaRole;
     }
 
     /** 根据当前会话状态重绘整个面板。 */
@@ -296,8 +312,9 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 ? "—"
                 : String.join("、", session.getContext().getTechnologyTags());
         headerLabel.setText(session.getContext() == null ? "CodeMentor" : target);
-        contextLabel.setText(session.getContext() == null ? "Java / JavaWeb 代码学习助手"
-                : mode.getLabel() + " · " + role + ("—".equals(tags) ? "" : " · " + tags));
+        contextLabel.setText(session.getContext() == null ? idleContextLabel()
+                : mode.getLabel() + " · " + contextRole(session.getContext(), role)
+                        + ("—".equals(tags) ? "" : " · " + tags));
         headerLabel.setToolTipText(session.getContext() == null ? "选中代码或把光标放进方法里即可开始"
                 : session.getContext().getFilePath());
 
@@ -324,9 +341,10 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 });
         reReviewButton.setToolTipText(
                 "基于当前编辑器代码重新发起：" + mode.getLabel());
-        exerciseButton.setEnabled(
-                session.getExerciseResult().getStatus()
-                        != ExerciseResult.Status.GENERATING);
+        exerciseButton.setEnabled(javaMentorExtras
+                && session.getExerciseResult().getStatus()
+                        != ExerciseResult.Status.GENERATING
+                && (session.getContext() == null || session.getContext().isJava()));
         previewItem.setEnabled(session.getContext() != null);
 
         // 卡片区：按状态分别渲染
@@ -351,7 +369,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
             position = BorderLayout.CENTER;
         }
         ExerciseResult exerciseResult = session.getExerciseResult();
-        if (exerciseResult.getStatus() == ExerciseResult.Status.IDLE) {
+        if (!javaMentorExtras || exerciseResult.getStatus() == ExerciseResult.Status.IDLE) {
             cardsPanel.add(reviewContent, position);
         } else {
             JPanel stack = MentorUi.stack();
@@ -397,15 +415,22 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
                 () -> triggerAction(EXPLAIN_ACTION_ID), ask));
         path.add(buildStartStep("02  改进写法", "挑出当下最值得改的地方，一步步优化。", "评审当前代码", "Alt+M",
                 () -> triggerAction(REVIEW_ACTION_ID), nextStep));
-        path.add(buildStartStep("03  验证巩固", "改完代码直接校验，再用小练习复习常错点。", "生成小练习", "针对常错知识点",
-                () -> ExerciseCoordinator.getInstance(project).generate()));
+        if (javaMentorExtras) {
+            path.add(buildStartStep("03  验证巩固", "改完代码直接校验，再用小练习复习常错点。", "生成小练习", "针对常错知识点",
+                    () -> ExerciseCoordinator.getInstance(project).generate()));
+        } else {
+            path.add(buildStartStep("03  验证巩固", "改完代码后，把光标放回原来的函数再验证。", "解释当前代码", "Alt+Shift+M",
+                    () -> triggerAction(EXPLAIN_ACTION_ID)));
+        }
         JButton settings = new JButton("配置模型…");
         settings.addActionListener(event -> openSettings());
-        JButton knowledge = new JButton("项目画像…");
-        knowledge.setToolTipText("管理是否扫描项目类结构，让讲解更贴合当前项目");
-        knowledge.addActionListener(event -> ProjectKnowledgeDialogs.manage(project));
         JPanel actions = new JPanel(new WrapLayout(FlowLayout.LEFT, JBUI.scale(6), JBUI.scale(4)));
-        actions.add(knowledge);
+        if (javaMentorExtras) {
+            JButton knowledge = new JButton("项目画像…");
+            knowledge.setToolTipText("管理是否扫描项目类结构，让讲解更贴合当前项目");
+            knowledge.addActionListener(event -> openProjectKnowledge());
+            actions.add(knowledge);
+        }
         actions.add(settings);
         path.add(actions);
         JPanel wrapper = new JPanel(new BorderLayout());
@@ -486,11 +511,13 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
             JButton explain = new JButton("改为解释这段代码");
             explain.setVisible(!explainMode);
             explain.addActionListener(event -> triggerAction(EXPLAIN_ACTION_ID));
-            JButton exercise = new JButton("练习一个薄弱知识点");
-            exercise.addActionListener(event ->
-                    ExerciseCoordinator.getInstance(project).generate());
             actions.add(explain);
-            actions.add(exercise);
+            if (javaMentorExtras && (session.getContext() == null || session.getContext().isJava())) {
+                JButton exercise = new JButton("练习一个薄弱知识点");
+                exercise.addActionListener(event ->
+                        ExerciseCoordinator.getInstance(project).generate());
+                actions.add(exercise);
+            }
             list.add(actions);
             return list;
         }
@@ -961,7 +988,7 @@ public class MentorToolWindowPanel extends SimpleToolWindowPanel implements Disp
         ask.addActionListener(event -> triggerAction(ASK_ACTION_ID));
         menu.add(ask);
         menu.addSeparator();
-        menu.add(knowledgeItem);
+        if (javaMentorExtras) menu.add(knowledgeItem);
         menu.add(learnerMemoryItem);
         menu.add(previewItem);
         menu.add(summaryItem);

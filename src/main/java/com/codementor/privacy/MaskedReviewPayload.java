@@ -12,15 +12,16 @@ public record MaskedReviewPayload(
     }
 
     public static MaskedReviewPayload from(ReviewContext context) {
+        boolean sourceCode = context != null && !context.isJava();
         return new MaskedReviewPayload(
-                safeMask(context.getModelContext()),
-                safeMask(context.getProjectRules()),
-                safeMask(context.getProjectKnowledge()),
-                safeMask(context.getLearnerMemory()));
+                safeMask(context.getModelContext(), sourceCode),
+                safeMask(context.getProjectRules(), false),
+                safeMask(context.getProjectKnowledge(), false),
+                safeMask(context.getLearnerMemory(), false));
     }
 
-    private static String safeMask(String value) {
-        String masked = PrivacyFilter.mask(value);
+    private static String safeMask(String value, boolean sourceCode) {
+        String masked = sourceCode ? PrivacyFilter.maskSourceCode(value) : PrivacyFilter.mask(value);
         return masked == null ? "" : masked;
     }
 }

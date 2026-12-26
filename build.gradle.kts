@@ -38,7 +38,7 @@ dependencies {
         intellijIdeaCommunity(property("platformVersion") as String)
 
         // 编译和测试时使用 Java 插件（PsiMethod / PsiClass 等 Java PSI）。运行时它在 plugin.xml 中是可选依赖：
-        // IntelliJ IDEA 加载代码导师，PyCharm、GoLand、CLion 只加载跟课助手。
+        // 代码导师在各 IDE 中加载；Java PSI 扫描、保存触发评审和练习绑定只在有 Java 插件时使用。
         // 可用 -PverificationIde=PC:<版本>（2025.3 前的 PyCharm Community）、PY:<版本>（统一版 PyCharm）、
         // GO:<版本>、CL:<版本> 分别校验 PyCharm、GoLand、CLion。
         bundledPlugin("com.intellij.java")
@@ -73,7 +73,7 @@ intellijPlatform {
         changeNotes = """
             <h3>2.0.0 — 2026-12-25</h3>
             <ul>
-                <li>The course assistant, floating player, and handouts now run in IntelliJ IDEA, PyCharm, GoLand, and CLion. Course questions can attach a Python, Go, C, or C++ selection or the function at the caret, plus XML, YAML, properties, Gradle, TOML, and JSON snippets.</li>
+                <li>The course assistant, floating player, handouts, and code mentor now run in IntelliJ IDEA, PyCharm, GoLand, and CLion. The mentor can review a Python, Go, C, or C++ selection or the function at the caret. Course questions can attach those snippets, plus XML, YAML, properties, Gradle, TOML, and JSON snippets.</li>
                 <li>Generate lesson study points from the bound handouts. Playing a lesson through to the end marks it watched.</li>
                 <li>Import a single public HTTPS page or file, including public Feishu documents. Optional AI handout notes are previewed first and saved only after the source quotes are checked.</li>
                 <li>Export learner memory, course notes, study points, confirmed handout notes, and weak points as local JSON or Markdown.</li>

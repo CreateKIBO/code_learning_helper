@@ -21,6 +21,7 @@ public final class Suggestion {
         CORRECTNESS("正确性"),      // 明确错误：空指针、资源未关闭
         READABILITY("可读性"),      // 命名、结构
         JAVA_USAGE("Java 用法"),    // 语言特性用得不对
+        LANGUAGE_USAGE("语言用法"), // Python / Go / C / C++ 语言特性
         DESIGN("设计"),            // 类职责、分层、OOP
         JAVAWEB("JavaWeb");        // Controller/校验/事务/REST
 

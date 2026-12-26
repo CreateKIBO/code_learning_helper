@@ -11,9 +11,9 @@
     <!-- ============ 描述 ============ -->
     <description><![CDATA[
         <p>CodeMentor is a local learning plugin for IntelliJ IDEA, PyCharm, GoLand, and CLion. The floating course player works without an AI model: import a Bilibili course or a local video folder, watch in a separate window, and keep timestamped notes. Course progress, notes, subtitles, and questions stay on this machine and are shared across projects.</p>
-        <p>In IntelliJ IDEA, the Java code mentor can explain, review, and verify the current method or selection. It does not rewrite your project. Course questions can attach the current Java, Python, Go, C, or C++ selection or function, or a selected XML, YAML, properties, Gradle, TOML, or JSON snippet. Handouts can be imported from Markdown, text, DOCX, PPTX, text-based PDF, pasted text, or a public HTTPS page or file. You can generate lesson study points, and optionally save AI handout notes after checking the source quotes. Learner memory keeps code-free sticking-point summaries, with project code locations stored only on this machine. Study data can be exported locally as JSON or Markdown. AI features send masked context only to the model endpoint you configure, after a preview on the first request to that endpoint.</p>
+        <p>The code mentor can explain, review, and verify the current function or selection in Java, Python, Go, C, and C++. It does not rewrite your project. Java mentoring, bound practice, and practice checking stay in IntelliJ IDEA. Course questions can attach the current Java, Python, Go, C, or C++ selection or function, or a selected XML, YAML, properties, Gradle, TOML, or JSON snippet. Handouts can be imported from Markdown, text, DOCX, PPTX, text-based PDF, pasted text, or a public HTTPS page or file. You can generate lesson study points, and optionally save AI handout notes after checking the source quotes. Learner memory keeps code-free sticking-point summaries, with project code locations stored only on this machine. Study data can be exported locally as JSON or Markdown. AI features send masked context only to the model endpoint you configure, after a preview on the first request to that endpoint.</p>
         <h3>CodeMentor · 跟课播放器与多 IDE 学习助手</h3>
-        <p>浮动跟课播放器无需配置 AI 即可使用。跟课助手、讲义和播放器可在 IntelliJ IDEA、PyCharm、GoLand、CLion 中使用；Java 代码导师、绑定练习和检查练习仅在 IntelliJ IDEA 中提供。支持本集学习重点、可选 AI 讲义记忆、双层学习者记忆，以及本机 JSON / Markdown 导出。课程、笔记、记忆、设置和 API Key 保存在本机。</p>
+        <p>浮动跟课播放器无需配置 AI 即可使用。跟课助手、讲义、播放器和代码导师可在 IntelliJ IDEA、PyCharm、GoLand、CLion 中使用。Java 代码导师、绑定练习和检查练习仅在 IntelliJ IDEA 中提供；Python、Go、C 与 C++ 代码导师在对应 IDE 中可用。支持本集学习重点、可选 AI 讲义记忆、双层学习者记忆，以及本机 JSON / Markdown 导出。课程、笔记、记忆、设置和 API Key 保存在本机。</p>
         <p><a href="https://github.com/CreateKIBO/code_learning_helper/blob/main/PRIVACY.md">Privacy</a> ·
         <a href="https://github.com/CreateKIBO/code_learning_helper/blob/main/docs/INSTALL.md">Install</a> ·
         <a href="https://github.com/CreateKIBO/code_learning_helper/blob/main/README.en.md">English README</a></p>
@@ -22,7 +22,7 @@
     <!-- ============ 依赖的内置插件 ============ -->
     <!-- 主描述只依赖平台，PyCharm、GoLand、CLion 等没有 Java 插件的 IDE 也能安装：跟课助手、播放器、讲义和 Python/Go/C/C++ 附带都在这里。 -->
     <depends>com.intellij.modules.platform</depends>
-    <!-- Java PSI 能力（PsiMethod / PsiClass）来自 com.intellij.java：代码导师的动作和保存触发只在有 Java 插件时加载。 -->
+    <!-- Java PSI 能力（PsiMethod / PsiClass）来自 com.intellij.java：保存触发评审只在有 Java 插件时加载。手动代码导师动作在主描述中注册。 -->
     <depends optional="true" config-file="codementor-java.xml">com.intellij.java</depends>
     <!-- JCEF 2026.2+ uses its own classloader. Earlier IDEA builds expose JCEF via the platform. -->
     <depends optional="true" config-file="codementor-jcef.xml">com.intellij.modules.jcef</depends>
@@ -50,6 +50,34 @@
 
     <!-- ============ 动作注册 ============ -->
     <actions>
+        <!-- 代码导师：评审 / 解释 / 问导师 / 下一步。动作本身不依赖 Java PSI，可在 PyCharm、GoLand、CLion 中加载。 -->
+        <action id="CodeMentor.NextStep"
+                class="com.codementor.action.NextStepAction"
+                text="请导师指导下一步"
+                description="结合当前函数或选中代码，给出一个最小编码任务和自测标准">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="CodeMentor.ReviewCurrent"
+                class="com.codementor.action.ReviewAction"
+                text="请导师评审(_M)"
+                description="评审选中的代码或当前函数">
+            <keyboard-shortcut keymap="$default" first-keystroke="alt M"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="CodeMentor.ExplainCurrent"
+                class="com.codementor.action.ExplainAction"
+                text="请导师解释(_E)"
+                description="解释选中的代码或当前函数">
+            <keyboard-shortcut keymap="$default" first-keystroke="alt shift M"/>
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+        <action id="CodeMentor.AskMentor"
+                class="com.codementor.action.AskAction"
+                text="带着问题问导师…"
+                description="针对选中的代码或当前函数向导师提一个具体问题">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+        </action>
+
         <!-- 全局课程播放器。默认快捷键已核对 IDEA 241 默认键位与内置插件，均可在 Keymap 中修改。 -->
         <group id="CodeMentor.PlayerActions" text="CodeMentor 课程播放器" popup="true">
             <add-to-group group-id="ToolsMenu" anchor="last"/>

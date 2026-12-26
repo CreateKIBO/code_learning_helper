@@ -1,7 +1,7 @@
 <div align="center">
   <img src="src/main/resources/META-INF/pluginIcon.svg" width="72" height="72" alt="CodeMentor Logo" />
   <h1>CodeMentor</h1>
-  <p><strong>A zero-config floating course player, plus a Java code mentor in IntelliJ IDEA</strong></p>
+  <p><strong>A zero-config floating course player, plus a multilingual code mentor</strong></p>
   <p>
     <img src="https://img.shields.io/badge/version-2.0.0-2ea44f" alt="Version 2.0.0" />
     <img src="https://img.shields.io/badge/IDEA%20%2F%20PyCharm%20%2F%20GoLand%20%2F%20CLion-2023.1%E2%80%932026.3-087cfa" alt="IntelliJ IDEA, PyCharm, GoLand, CLion 2023.1–2026.3" />
@@ -12,7 +12,7 @@
     <a href="README.md">中文</a> ·
     <a href="#zero-config-floating-course-player--course-assistant">Course player</a> ·
     <a href="#multi-ide-feature-matrix">Multi-IDE matrix</a> ·
-    <a href="#java-code-mentor">Java code mentor</a> ·
+    <a href="#code-mentor">Code mentor</a> ·
     <a href="#handouts--ai-study-notes">Handouts</a> ·
     <a href="#dual-layer-learner-memory--jsonmarkdown-export">Memory and export</a> ·
     <a href="#privacy--local-storage">Privacy</a> ·
@@ -25,7 +25,7 @@
 
 ## Overview
 
-CodeMentor 2.0.0 is a local learning plugin for IntelliJ IDEA, PyCharm, GoLand, and CLion. The floating course player and course assistant work without an AI model. In IntelliJ IDEA, the same tool window also provides a Java code mentor that explains, reviews, and verifies the current method or selection. It does not rewrite the project for you.
+CodeMentor 2.0.0 is a local learning plugin for IntelliJ IDEA, PyCharm, GoLand, and CLion. The floating course player and course assistant work without an AI model. The same tool window also provides a code mentor that explains, reviews, and verifies the current Java, Python, Go, C, or C++ function or selection. It does not rewrite the project for you.
 
 Watching a course, taking notes, and importing local videos or handouts do not require a model endpoint or an API key.
 
@@ -59,7 +59,7 @@ Default player shortcuts, all remappable under `Keymap → Plug-ins → CodeMent
 
 <table>
   <tr>
-    <th width="50%">Java code mentor</th>
+    <th width="50%">Code mentor</th>
     <th width="50%">Course assistant</th>
   </tr>
   <tr>
@@ -82,16 +82,17 @@ Default player shortcuts, all remappable under `Keymap → Plug-ins → CodeMent
 | Handouts, lesson study points, optional AI handout memory | Yes | Yes | Yes | Yes |
 | Course question can attach the current selection or function | Java | Python | Go | C / C++ |
 | Course question can attach a config-file snippet | Yes | Yes | Yes | Yes |
-| Java code mentor, bound exercises, and exercise checks | Yes | No | No | No |
+| Code mentor for the IDE's main language | Java | Python | Go | C / C++ |
+| Bound exercises and exercise checks | Yes | No | No | No |
 | Dual-layer learner memory and JSON / Markdown export | Yes | Yes | Yes | Yes |
 
 Supported builds are 2023.1–2026.3 (`231`–`263.*`).
 
 ---
 
-## Java Code Mentor
+## Code Mentor
 
-Available only in IntelliJ IDEA. Place the caret in a Java method, or select code, then use a shortcut or the editor context menu.
+Available in IntelliJ IDEA, PyCharm, GoLand, and CLion. Place the caret in a function, or select code, then use a shortcut or the editor context menu. Java analysis, the project profile, bound exercises, and exercise checks stay in IntelliJ IDEA.
 
 | Action | Entry | What it does |
 |--------|-------|--------------|

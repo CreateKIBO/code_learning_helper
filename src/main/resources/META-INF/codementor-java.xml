@@ -1,39 +1,7 @@
 <idea-plugin>
-    <!-- 只在有 com.intellij.java 的 IDE（IntelliJ IDEA）加载。PyCharm、GoLand、CLion 等跳过此文件，代码导师侧栏页也不创建。 -->
-    <!-- 代码导师：评审 / 解释 / 问导师 / 下一步，依赖 Java PSI。注册内容与拆分前相同。 -->
-    <actions>
-        <action id="CodeMentor.NextStep"
-                class="com.codementor.action.NextStepAction"
-                text="请导师指导下一步"
-                description="结合当前方法或选中代码，给出一个最小编码任务和自测标准">
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-        </action>
-        <action id="CodeMentor.ReviewCurrent"
-                class="com.codementor.action.ReviewAction"
-                text="请导师评审(_M)"
-                description="评审选中的代码或当前方法">
-            <!-- 快捷键 Alt+M（带下划线 Mnemonic） -->
-            <keyboard-shortcut keymap="$default" first-keystroke="alt M"/>
-            <!-- 右键编辑器菜单入口 -->
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-        </action>
-        <action id="CodeMentor.ExplainCurrent"
-                class="com.codementor.action.ExplainAction"
-                text="请导师解释(_E)"
-                description="解释选中的代码或当前方法">
-            <keyboard-shortcut keymap="$default" first-keystroke="alt shift M"/>
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-        </action>
-        <action id="CodeMentor.AskMentor"
-                class="com.codementor.action.AskAction"
-                text="带着问题问导师…"
-                description="针对选中的代码或当前方法向导师提一个具体问题">
-            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
-        </action>
-    </actions>
-
+    <!-- 只在有 com.intellij.java 的 IDE（IntelliJ IDEA）加载。手动代码导师动作已移到 plugin.xml。 -->
     <applicationListeners>
-        <!-- 保存触发评审（默认关闭，需在设置中开启）。 -->
+        <!-- 保存触发评审（默认关闭，需在设置中开启）。只处理 Java 文件。 -->
         <listener class="com.codementor.action.SaveReviewListener"
                   topic="com.intellij.openapi.fileEditor.FileDocumentManagerListener"/>
     </applicationListeners>

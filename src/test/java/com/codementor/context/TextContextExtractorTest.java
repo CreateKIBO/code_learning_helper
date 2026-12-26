@@ -100,6 +100,95 @@ class TextContextExtractorTest {
     }
 
     @Test
+    void identityStaysStableWhenSignatureOrDecoratorChanges() {
+        assertStableIdentity(
+                """
+                @trace
+                def load(self, timeout=1):
+                    return token
+                """,
+                """
+                @other
+                @trace
+                def load(self, timeout=9, retries=2) -> str:
+                    return token
+                """,
+                SourceLanguages.PYTHON,
+                "return token",
+                "Python:load:0");
+        assertStableIdentity(
+                """
+                func (r *Repo) Save(item Item) error {
+                    return r.db.Insert(item)
+                }
+                """,
+                """
+                func (r *Repo) Save(item Item, force bool) (int, error) {
+                    return r.db.Insert(item)
+                }
+                """,
+                SourceLanguages.GO,
+                "return r.db.Insert",
+                "Go:Repo.Save:0");
+        assertStableIdentity(
+                """
+                int add(int left, int right) {
+                    return left + right;
+                }
+                """,
+                """
+                long add(long left, long right) {
+                    return left + right;
+                }
+                """,
+                SourceLanguages.C,
+                "return left + right",
+                "C:add:0");
+        assertStableIdentity(
+                """
+                int Cart::add(int price) {
+                    return total_;
+                }
+                """,
+                """
+                long Cart::add(long price, bool tax) {
+                    return total_;
+                }
+                """,
+                SourceLanguages.CPP,
+                "return total_",
+                "C++:Cart::add:0");
+    }
+
+    @Test
+    void sameNameFunctionsStayDistinctByOccurrence() {
+        String python = """
+                def load():
+                    return 1
+
+                def load():
+                    return 2
+                """;
+        ReviewContext first = function(python, SourceLanguages.PYTHON, "return 1");
+        ReviewContext second = function(python, SourceLanguages.PYTHON, "return 2");
+        assertEquals("Python:load:0", first.getTargetIdentity());
+        assertEquals("Python:load:1", second.getTargetIdentity());
+
+        String cpp = """
+                int Cart::add(int price) {
+                    return price;
+                }
+                int Cart::add(int price, int tax) {
+                    return price + tax;
+                }
+                """;
+        ReviewContext overload0 = function(cpp, SourceLanguages.CPP, "return price;");
+        ReviewContext overload1 = function(cpp, SourceLanguages.CPP, "return price + tax");
+        assertEquals("C++:Cart::add:0", overload0.getTargetIdentity());
+        assertEquals("C++:Cart::add:1", overload1.getTargetIdentity());
+    }
+
+    @Test
     void outsideProjectFlagAndImportSummaryArePreserved() {
         int caret = PYTHON.indexOf("return token");
         ReviewContext context = TextContextExtractor.extractText(
@@ -175,6 +264,14 @@ class TextContextExtractorTest {
         if (SourceLanguages.GO.equals(language)) return "return r.db.Insert";
         if (SourceLanguages.C.equals(language)) return "return left + right";
         return "return total_;";
+    }
+
+    private static void assertStableIdentity(
+            String before, String after, String language, String needle, String expected) {
+        ReviewContext original = function(before, language, needle);
+        ReviewContext edited = function(after, language, needle);
+        assertEquals(expected, original.getTargetIdentity());
+        assertEquals(original.getTargetIdentity(), edited.getTargetIdentity());
     }
 
     private static String functionStart(String source, String language) {

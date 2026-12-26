@@ -112,7 +112,7 @@ public class MentorToolWindowPanelTest extends LightPlatformTestCase {
                         .filter(button -> "下一步怎么写".equals(button.getText())).findFirst().orElseThrow();
                 nextStep.doClick();
                 assertEquals("a click with no editor is never a silent no-op", 1, dialogs.size());
-                assertTrue(dialogs.get(0), dialogs.get(0).contains("请先在编辑器中打开一个 Java 文件"));
+                assertTrue(dialogs.get(0), dialogs.get(0).contains("请先在编辑器中打开一个可分析的源文件"));
                 assertNotSame(com.codementor.review.ReviewStatus.REQUESTING, session.getStatus());
             } finally {
                 panel.dispose();
