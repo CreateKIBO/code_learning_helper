@@ -80,6 +80,7 @@ public final class ReviewCache {
         feedList(digest, context.getJavaWebContext().getConcerns());
         feed(digest, context.getProjectRules());
         feed(digest, context.getProjectKnowledge());
+        feed(digest, context.getSourceLanguage());
         feed(digest, context.getModelContext());
         feedList(digest, context.getTechnologyTags());
         feedList(digest, context.getDiagnostics());

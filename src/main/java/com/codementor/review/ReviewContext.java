@@ -76,6 +76,11 @@ public final class ReviewContext {
     private final String learnerMemory;
     /** Digest of {@link #learnerMemory}; part of the review cache key when not empty. */
     private final String learnerMemoryDigest;
+    /**
+     * Source language of this target. Empty means Java, so existing constructors and Java cache keys stay valid.
+     * Other values are {@code Python}, {@code Go}, {@code C} or {@code C++}.
+     */
+    private final String sourceLanguage;
 
     public ReviewContext(String filePath, String targetName, String code,
                          String modelContext, boolean truncated,
@@ -124,7 +129,7 @@ public final class ReviewContext {
         this(filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, reviewMode,
-                technologyTags, diagnostics, insideProject, targetName, "", "", "");
+                technologyTags, diagnostics, insideProject, targetName, "", "", "", "");
     }
 
     private ReviewContext(String filePath, String targetName, String code,
@@ -139,7 +144,8 @@ public final class ReviewContext {
                           String targetIdentity,
                           String projectKnowledge,
                           String learnerMemory,
-                          String learnerMemoryDigest) {
+                          String learnerMemoryDigest,
+                          String sourceLanguage) {
         this.filePath = filePath;
         this.insideProject = insideProject;
         this.targetName = targetName;
@@ -163,6 +169,7 @@ public final class ReviewContext {
         this.projectKnowledge = projectKnowledge == null ? "" : projectKnowledge;
         this.learnerMemory = learnerMemory == null ? "" : learnerMemory;
         this.learnerMemoryDigest = this.learnerMemory.isEmpty() || learnerMemoryDigest == null ? "" : learnerMemoryDigest;
+        this.sourceLanguage = sourceLanguage == null ? "" : sourceLanguage.trim();
     }
 
     public ReviewContext withProjectRules(String rules) {
@@ -170,7 +177,8 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, rules, reviewMode, technologyTags, diagnostics,
-                insideProject, targetIdentity, projectKnowledge, learnerMemory, learnerMemoryDigest);
+                insideProject, targetIdentity, projectKnowledge, learnerMemory, learnerMemoryDigest,
+                sourceLanguage);
     }
 
     public ReviewContext withReviewMode(ReviewMode mode) {
@@ -178,7 +186,8 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, mode, technologyTags, diagnostics,
-                insideProject, targetIdentity, projectKnowledge, learnerMemory, learnerMemoryDigest);
+                insideProject, targetIdentity, projectKnowledge, learnerMemory, learnerMemoryDigest,
+                sourceLanguage);
     }
 
     public ReviewContext withTargetIdentity(String identity) {
@@ -186,7 +195,8 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, reviewMode, technologyTags, diagnostics,
-                insideProject, identity, projectKnowledge, learnerMemory, learnerMemoryDigest);
+                insideProject, identity, projectKnowledge, learnerMemory, learnerMemoryDigest,
+                sourceLanguage);
     }
 
     /** 附加项目画像摘要；空串表示本次请求不带画像（未授权、无画像或扫描未完成）。 */
@@ -195,7 +205,8 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, reviewMode, technologyTags, diagnostics,
-                insideProject, targetIdentity, knowledge, learnerMemory, learnerMemoryDigest);
+                insideProject, targetIdentity, knowledge, learnerMemory, learnerMemoryDigest,
+                sourceLanguage);
     }
 
     /** Attaches the learner memory selected for this request; empty text means none. */
@@ -204,7 +215,17 @@ public final class ReviewContext {
                 filePath, targetName, code, modelContext, truncated,
                 documentStamp, fingerprint, methodStart, methodEnd,
                 javaWebContext, projectRules, reviewMode, technologyTags, diagnostics,
-                insideProject, targetIdentity, projectKnowledge, memory, digest);
+                insideProject, targetIdentity, projectKnowledge, memory, digest, sourceLanguage);
+    }
+
+    /** Sets the source language. Empty or blank keeps the Java default. */
+    public ReviewContext withSourceLanguage(String language) {
+        return new ReviewContext(
+                filePath, targetName, code, modelContext, truncated,
+                documentStamp, fingerprint, methodStart, methodEnd,
+                javaWebContext, projectRules, reviewMode, technologyTags, diagnostics,
+                insideProject, targetIdentity, projectKnowledge, learnerMemory, learnerMemoryDigest,
+                language);
     }
 
     public String getFilePath() { return filePath; }
@@ -227,6 +248,9 @@ public final class ReviewContext {
     public boolean hasProjectKnowledge() { return !projectKnowledge.isBlank(); }
     public String getLearnerMemory() { return learnerMemory; }
     public String getLearnerMemoryDigest() { return learnerMemoryDigest; }
+    public String getSourceLanguage() { return sourceLanguage; }
+    /** Empty {@link #sourceLanguage} is the Java default kept for existing callers. */
+    public boolean isJava() { return sourceLanguage.isEmpty(); }
 
     private static String boundedCode(String value) {
         if (value == null) return "";

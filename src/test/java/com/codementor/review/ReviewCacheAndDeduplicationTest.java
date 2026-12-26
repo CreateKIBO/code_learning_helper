@@ -149,6 +149,18 @@ class ReviewCacheAndDeduplicationTest {
     }
 
     @Test
+    void cacheSeparatesSourceLanguages() {
+        ReviewCache cache = new ReviewCache(2);
+        ReviewContext java = context("same-language");
+        ReviewContext python = java.withSourceLanguage("Python");
+        ModelRequestConfig config = config("https://a.example/chat");
+        cache.put(java, config, reviewResult("Java", "S1", "语言", "分开缓存"));
+
+        assertTrue(cache.get(python, config).isEmpty());
+        assertEquals("Java", cache.get(java, config).orElseThrow().result().summary());
+    }
+
+    @Test
     void cacheSeparatesPsiTargetIdentities() {
         ReviewCache cache = new ReviewCache(2);
         ReviewContext firstOverload = context("same").withTargetIdentity("Demo#method-index-0");

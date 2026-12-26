@@ -3,7 +3,8 @@ package com.codementor.review;
 import com.codementor.CodeMentorService;
 import com.codementor.context.ContextTarget;
 import com.codementor.context.ProjectFilePath;
-import com.codementor.context.PsiContextExtractor;
+import com.codementor.context.MentorContextExtractor;
+import com.codementor.lang.SourceLanguages;
 import com.codementor.history.LearningHistoryService;
 import com.codementor.javaweb.ProjectLearningRulesService;
 import com.codementor.course.ProjectCourseState;
@@ -169,8 +170,9 @@ public final class ReviewCoordinator implements Disposable {
             return;
         }
 
-        if (trigger == Trigger.MANUAL) {
-            // 首次手动请求时询问一次是否允许读取整个项目；保存触发的后台评审从不弹窗。
+        boolean javaTarget = SourceLanguages.javaAvailable() && MentorContextExtractor.isJavaFile(psiFile);
+        if (trigger == Trigger.MANUAL && javaTarget) {
+            // 项目画像只扫描 Java。非 Java 目标不询问、不加载 Java PSI 扫描器。
             ProjectKnowledgeDialogs.askOnce(project);
             if (project.isDisposed() || editor.isDisposed() || !psiFile.isValid()) return;
         }
@@ -193,12 +195,13 @@ public final class ReviewCoordinator implements Disposable {
         CompletableFuture<String> pendingRules =
                 ProjectLearningRulesService.getInstance(project).loadRules()
                         .handle((rules, error) -> error == null && rules != null ? rules : "");
-        CompletableFuture<ProjectProfile> pendingProfile =
-                ProjectKnowledgeService.getInstance(project).profileForRequest()
+        CompletableFuture<ProjectProfile> pendingProfile = javaTarget
+                ? ProjectKnowledgeService.getInstance(project).profileForRequest()
                         .handle((profile, error) ->
                                 error == null && profile != null
                                         ? profile
-                                        : ProjectProfile.empty());
+                                        : ProjectProfile.empty())
+                : CompletableFuture.completedFuture(ProjectProfile.empty());
         // 学习者记忆只随手动请求附带；保存触发没有预览，不附带也不等待它加载。
         boolean attachMemory = trigger == Trigger.MANUAL
                 && LearnerMemoryService.getInstance().isAttachEnabled();
@@ -263,16 +266,19 @@ public final class ReviewCoordinator implements Disposable {
                     try {
                         if (!isCurrent(requestGeneration) || !psiFile.isValid()) return null;
                         ReviewContext context =
-                                PsiContextExtractor.extract(project, target, psiFile);
+                                MentorContextExtractor.extract(project, target, psiFile);
                         if (context == null) return null;
                         // 画像摘要与代码上下文分开携带：它只作背景，不能充当 evidence。
-                        String projectKnowledge = ProjectKnowledgeFormatter.format(
-                                projectProfile,
-                                new ProjectKnowledgeFormatter.Focus(
-                                        context.getFilePath(),
-                                        context.getJavaWebContext().getRole(),
-                                        context.getCode(),
-                                        context.getModelContext()));
+                        // 非 Java 目标没有项目画像，也不进入 Java 扫描格式化。
+                        String projectKnowledge = context.isJava()
+                                ? ProjectKnowledgeFormatter.format(
+                                        projectProfile,
+                                        new ProjectKnowledgeFormatter.Focus(
+                                                context.getFilePath(),
+                                                context.getJavaWebContext().getRole(),
+                                                context.getCode(),
+                                                context.getModelContext()))
+                                : "";
                         ReviewContext prepared = context.withProjectRules(projectRules)
                                 .withReviewMode(mode)
                                 .withProjectKnowledge(projectKnowledge);
