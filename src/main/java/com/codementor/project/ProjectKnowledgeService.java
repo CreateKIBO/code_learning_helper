@@ -5,6 +5,7 @@ import com.codementor.settings.CodeMentorProjectConsent;
 import com.codementor.settings.CodeMentorProjectConsent.ProjectScanDecision;
 import com.codementor.settings.CodeMentorSettings;
 import com.intellij.openapi.Disposable;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.application.ReadAction;
@@ -252,7 +253,7 @@ public final class ProjectKnowledgeService implements Disposable {
             lastScanStartedAtMillis = System.currentTimeMillis();
             runningResult = result;
             CompletableFuture<ProjectProfile> pending = result;
-            runningScan = ReadAction.<ProjectProfile>nonBlocking(() -> {
+            var scanPromise = ReadAction.<ProjectProfile>nonBlocking(() -> {
                         try {
                             return ProjectScanner.scan(project, policy);
                         } catch (ProcessCanceledException e) {
@@ -269,6 +270,15 @@ public final class ProjectKnowledgeService implements Disposable {
                             scanned -> onScanFinished(
                                     pending, scanned, startedModificationCount))
                     .submit(AppExecutorUtil.getAppExecutorService());
+            runningScan = scanPromise;
+            scanPromise.onError(error -> {
+                if (!(error instanceof ProcessCanceledException)) {
+                    LOG.warn("项目画像后台扫描异常终止", error);
+                }
+                ApplicationManager.getApplication().invokeLater(
+                        () -> onScanFinished(pending, null, startedModificationCount),
+                        ModalityState.any());
+            });
         }
         fireChanged();
         return result;

@@ -47,6 +47,16 @@ public final class LearningEventStore {
     private final int maxLineChars;
     private final int maxEvents;
 
+    // Compact in-memory aggregate synchronized on this store, eliminating 8 MB JSONL reparsing
+    // right after append(). Automatically invalidated on file rotation, cap hit, clear, or external edits.
+    private Map<String, ReviewItem> cachedItems;
+    private int cachedEventCount;
+    private int cachedUnlinkedEvent;
+    private long cachedEventFileSize = -1L;
+    private long cachedEventFileMtime = -1L;
+    private long cachedRotatedFileSize = -1L;
+    private long cachedRotatedFileMtime = -1L;
+
     public LearningEventStore(Path eventFile) {
         this(eventFile, new Gson());
     }
@@ -85,12 +95,22 @@ public final class LearningEventStore {
         if (parent != null) {
             Files.createDirectories(parent);
         }
-        rotateBeforeAppend(line.length);
+        boolean canUpdateCache = cachedItems != null
+                && cachedEventCount < maxEvents
+                && filesUnchanged();
+        boolean rotated = rotateBeforeAppend(line.length);
         Files.write(
                 eventFile,
                 line,
                 StandardOpenOption.CREATE,
                 StandardOpenOption.APPEND);
+        if (rotated || !canUpdateCache) {
+            invalidateAggregateCache();
+        } else {
+            cachedUnlinkedEvent = applyEvent(cachedItems, safeEvent, cachedUnlinkedEvent);
+            cachedEventCount++;
+            recordFileState();
+        }
     }
 
     /** 返回按时间顺序排列的最近事件，数量和读取字节数均有上限。 */
@@ -113,10 +133,11 @@ public final class LearningEventStore {
         Files.deleteIfExists(eventFile);
         Files.deleteIfExists(rotatedFile);
         Files.deleteIfExists(rotationTempFile);
+        invalidateAggregateCache();
     }
 
     public synchronized void exportMarkdown(Path target) throws IOException {
-        Map<String, ReviewItem> items = aggregate(readRecentDeque());
+        Map<String, ReviewItem> items = aggregatedItems();
         Map<String, List<ReviewItem>> byKnowledgePoint = new LinkedHashMap<>();
         for (ReviewItem item : items.values()) {
             byKnowledgePoint.computeIfAbsent(item.knowledgePoint(), ignored -> new ArrayList<>())
@@ -155,11 +176,11 @@ public final class LearningEventStore {
             return List.of();
         }
         return weakKnowledgePoints(
-                aggregate(readRecentDeque()), minimumOccurrences, limit);
+                aggregatedItems(), minimumOccurrences, limit);
     }
 
     public synchronized LearningSummary summarize() throws IOException {
-        Map<String, ReviewItem> items = aggregate(readRecentDeque());
+        Map<String, ReviewItem> items = aggregatedItems();
         int explanationViews = 0;
         int completedVerifications = 0;
         int resolvedVerifications = 0;
@@ -225,19 +246,19 @@ public final class LearningEventStore {
                 .toList();
     }
 
-    private void rotateBeforeAppend(int newEventBytes) throws IOException {
+    private boolean rotateBeforeAppend(int newEventBytes) throws IOException {
         if (!Files.exists(eventFile)) {
-            return;
+            return false;
         }
         long currentBytes = Files.size(eventFile);
         if (currentBytes == 0
                 || currentBytes <= maxFileBytes - newEventBytes) {
-            return;
+            return false;
         }
 
         if (currentBytes <= maxFileBytes) {
             replaceFile(eventFile, rotatedFile);
-            return;
+            return true;
         }
 
         // 兼容升级前或外部损坏造成的超大文件：只保留有界尾部，再删除原文件。
@@ -245,6 +266,7 @@ public final class LearningEventStore {
         try {
             replaceFile(rotationTempFile, rotatedFile);
             Files.delete(eventFile);
+            return true;
         } finally {
             Files.deleteIfExists(rotationTempFile);
         }
@@ -345,31 +367,76 @@ public final class LearningEventStore {
         }
     }
 
-    private static Map<String, ReviewItem> aggregate(Iterable<LearningEvent> events) {
+    private Map<String, ReviewItem> aggregatedItems() throws IOException {
+        if (cachedItems != null && filesUnchanged()) {
+            return cachedItems;
+        }
+        Deque<LearningEvent> recent = readRecentDeque();
         Map<String, ReviewItem> items = new LinkedHashMap<>();
         int unlinkedEvent = 0;
-        for (LearningEvent event : events) {
-            String key = event.reviewKey();
-            if (event.getType() == LearningEvent.Type.REVIEWED) {
-                if (key.isBlank()) {
-                    key = "unlinked|" + unlinkedEvent++;
-                }
-                items.put(key, ReviewItem.from(event, key));
-                continue;
-            }
-            if (key.isBlank()) {
-                continue;
-            }
-            ReviewItem item = items.get(key);
-            if (item == null) continue;
-            switch (event.getType()) {
-                case EXPLANATION_VIEWED -> item.explanationViewed = true;
-                case FEEDBACK -> item.feedback = event.getOutcome();
-                case VERIFICATION_COMPLETED -> item.verification = event.getOutcome();
-                default -> { }
-            }
+        for (LearningEvent event : recent) {
+            unlinkedEvent = applyEvent(items, event, unlinkedEvent);
         }
+        cachedItems = items;
+        cachedEventCount = recent.size();
+        cachedUnlinkedEvent = unlinkedEvent;
+        recordFileState();
         return items;
+    }
+
+    private void invalidateAggregateCache() {
+        cachedItems = null;
+        cachedEventCount = 0;
+        cachedUnlinkedEvent = 0;
+        cachedEventFileSize = -1L;
+        cachedEventFileMtime = -1L;
+        cachedRotatedFileSize = -1L;
+        cachedRotatedFileMtime = -1L;
+    }
+
+    private boolean filesUnchanged() throws IOException {
+        return fileSize(eventFile) == cachedEventFileSize
+                && fileMtime(eventFile) == cachedEventFileMtime
+                && fileSize(rotatedFile) == cachedRotatedFileSize
+                && fileMtime(rotatedFile) == cachedRotatedFileMtime;
+    }
+
+    private void recordFileState() throws IOException {
+        cachedEventFileSize = fileSize(eventFile);
+        cachedEventFileMtime = fileMtime(eventFile);
+        cachedRotatedFileSize = fileSize(rotatedFile);
+        cachedRotatedFileMtime = fileMtime(rotatedFile);
+    }
+
+    private static long fileSize(Path file) throws IOException {
+        return Files.exists(file) ? Files.size(file) : -1L;
+    }
+
+    private static long fileMtime(Path file) throws IOException {
+        return Files.exists(file) ? Files.getLastModifiedTime(file).toMillis() : -1L;
+    }
+
+    private static int applyEvent(Map<String, ReviewItem> items, LearningEvent event, int unlinkedEvent) {
+        String key = event.reviewKey();
+        if (event.getType() == LearningEvent.Type.REVIEWED) {
+            if (key.isBlank()) {
+                key = "unlinked|" + unlinkedEvent++;
+            }
+            items.put(key, ReviewItem.from(event, key));
+            return unlinkedEvent;
+        }
+        if (key.isBlank()) {
+            return unlinkedEvent;
+        }
+        ReviewItem item = items.get(key);
+        if (item == null) return unlinkedEvent;
+        switch (event.getType()) {
+            case EXPLANATION_VIEWED -> item.explanationViewed = true;
+            case FEEDBACK -> item.feedback = event.getOutcome();
+            case VERIFICATION_COMPLETED -> item.verification = event.getOutcome();
+            default -> { }
+        }
+        return unlinkedEvent;
     }
 
     private static void appendItem(BufferedWriter markdown, ReviewItem item) throws IOException {

@@ -24,6 +24,8 @@ import java.util.List;
  * parser is used explicitly, so a different implementation on the IDE class path cannot ignore the settings.
  */
 final class SafeXml {
+    private static volatile DocumentBuilderFactory sharedFactory;
+
     private SafeXml() {}
 
     static Document parse(byte[] xml) throws HandoutException {
@@ -41,8 +43,11 @@ final class SafeXml {
         }
     }
 
-    private static DocumentBuilder builder() throws HandoutException {
-        try {
+    private static DocumentBuilderFactory factory() throws ParserConfigurationException {
+        DocumentBuilderFactory existing = sharedFactory;
+        if (existing != null) return existing;
+        synchronized (SafeXml.class) {
+            if (sharedFactory != null) return sharedFactory;
             DocumentBuilderFactory factory = DocumentBuilderFactory.newDefaultInstance();
             factory.setNamespaceAware(true);
             factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
@@ -54,7 +59,18 @@ final class SafeXml {
             factory.setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "");
             factory.setXIncludeAware(false);
             factory.setExpandEntityReferences(false);
-            DocumentBuilder builder = factory.newDocumentBuilder();
+            sharedFactory = factory;
+            return factory;
+        }
+    }
+
+    private static DocumentBuilder builder() throws HandoutException {
+        try {
+            DocumentBuilderFactory factory = factory();
+            DocumentBuilder builder;
+            synchronized (factory) {
+                builder = factory.newDocumentBuilder();
+            }
             builder.setEntityResolver((publicId, systemId) -> new InputSource(new StringReader("")));
             builder.setErrorHandler(new ErrorHandler() {
                 @Override public void warning(SAXParseException exception) {}

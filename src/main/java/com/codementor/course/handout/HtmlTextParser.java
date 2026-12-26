@@ -67,6 +67,14 @@ final class HtmlTextParser {
         boolean code;
         StringBuilder preText;
 
+        private static final java.util.regex.Pattern TRIM_NEWLINES =
+                java.util.regex.Pattern.compile("^\\n|\\n+$");
+
+        private static boolean isHeadingTag(String name) {
+            return name.length() == 2 && name.charAt(0) == 'h'
+                    && name.charAt(1) >= '1' && name.charAt(1) <= '6';
+        }
+
         private String name(HTML.Tag tag) {
             return tag.toString().toLowerCase(Locale.ROOT);
         }
@@ -90,7 +98,7 @@ final class HtmlTextParser {
                 return;
             }
             if (pre > 0) return;
-            if (name.matches("h[1-6]")) {
+            if (isHeadingTag(name)) {
                 endLine();
                 heading = name.charAt(1) - '0';
                 return;
@@ -132,7 +140,7 @@ final class HtmlTextParser {
             if (hidden > 0) return;
             if (name.equals("pre")) {
                 if (pre > 0 && --pre == 0) {
-                    String body = preText.toString().replace("\r\n", "\n").replaceAll("^\n|\n+$", "");
+                    String body = TRIM_NEWLINES.matcher(preText.toString().replace("\r\n", "\n")).replaceAll("");
                     if (!body.isBlank()) {
                         out.append("\n```\n").append(body.replace("```", "``​`")).append("\n```\n\n");
                     }
@@ -141,7 +149,7 @@ final class HtmlTextParser {
                 return;
             }
             if (pre > 0) return;
-            if (name.matches("h[1-6]")) {
+            if (isHeadingTag(name)) {
                 String text = line.toString().strip();
                 line.setLength(0);
                 if (!text.isEmpty()) out.append("\n").append("#".repeat(heading)).append(' ').append(text).append("\n\n");

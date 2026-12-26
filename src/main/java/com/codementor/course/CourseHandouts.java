@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
 
 /**
  * A course's handouts: sliced lecture material shared by every project, stored next to the course's lessons as
@@ -136,9 +137,38 @@ public final class CourseHandouts {
         });
     }
 
+    /**
+     * Streams documents one at a time on the storage thread to build learning-point input without pinning all
+     * handouts of a large course in heap simultaneously.
+     */
+    CompletableFuture<com.codementor.course.handout.HandoutPoints.Input> selectPoints(
+            String courseId, String lessonId, String notes, BooleanSupplier cancelled) {
+        CompletableFuture<com.codementor.course.handout.HandoutPoints.Input> request = new CompletableFuture<>();
+        return core.onStorage(request, () -> {
+            if (cancelled.getAsBoolean()) throw new com.codementor.course.handout.HandoutException(
+                    com.codementor.course.handout.HandoutPoints.CANCELLED);
+            Index index = loadIndex(courseId);
+            List<DocEntry> entries;
+            String hash;
+            String title;
+            synchronized (core.lock()) {
+                entries = new ArrayList<>(index.docs);
+                hash = core.handoutHashLocked(courseId, lessonId);
+                title = core.lessonTitleLocked(courseId, lessonId);
+                if (title == null) throw new IllegalStateException("这一集已不在课程中。");
+            }
+            return com.codementor.course.handout.HandoutPoints.select(entries.size(), position -> {
+                DocEntry entry = entries.get(position);
+                Document document = loadDocument(courseId, entry.docKey);
+                return document == null ? null
+                        : new HandoutRecall.Source(entry.docKey, entry.title, entry.binding, document.sections);
+            }, lessonId, title, notes, hash, () -> request.isCancelled() || cancelled.getAsBoolean());
+        });
+    }
+
     /** Every handout of the course with its sections, read on the storage thread (for learning points). */
     public CompletableFuture<List<HandoutRecall.Source>> sources(String courseId) {
-        return onStorage(() -> {
+        return core.onStorage(() -> {
             Index index = loadIndex(courseId);
             List<DocEntry> entries;
             synchronized (core.lock()) {
@@ -336,27 +366,12 @@ public final class CourseHandouts {
 
     // ------------------------------------------------------------------ storage thread
 
-    private interface StorageTask<T> {
-        T run() throws Exception;
+    private <T> CompletableFuture<T> onStorage(CourseLibraryCore.StorageTask<T> task) {
+        return core.onStorage(task);
     }
 
-    private <T> CompletableFuture<T> onStorage(StorageTask<T> task) {
-        return onStorage(new CompletableFuture<>(), task);
-    }
-
-    private <T> CompletableFuture<T> onStorage(CompletableFuture<T> future, StorageTask<T> task) {
-        core.io().execute(() -> {
-            if (future.isCancelled()) return;
-            try {
-                future.complete(task.run());
-            } catch (IllegalArgumentException | IllegalStateException refused) {
-                future.completeExceptionally(refused);
-            } catch (Throwable error) {
-                core.errors().accept(error);
-                future.completeExceptionally(error);
-            }
-        });
-        return future;
+    private <T> CompletableFuture<T> onStorage(CompletableFuture<T> future, CourseLibraryCore.StorageTask<T> task) {
+        return core.onStorage(future, task);
     }
 
     /**
@@ -366,18 +381,17 @@ public final class CourseHandouts {
     private DocView store(String courseId, Index index, DocEntry entry, Document document, String replacing)
             throws IOException {
         Index next;
-        String indexJson;
-        String documentJson = null;
         long seq;
         synchronized (core.lock()) {
             requireCourse(courseId);
             next = copy(index);
             if (replacing != null) next.docs.removeIf(doc -> doc.docKey.equals(replacing));
             next.docs.add(replacing == null ? next.docs.size() : position(index, replacing), entry);
-            indexJson = PRETTY.toJson(next);
-            if (document != null) documentJson = GSON.toJson(document);
             seq = core.nextSequenceLocked();
         }
+        // Serialize unshared local objects outside core.lock() so EDT reads never stall behind multi-MB JSON.
+        String indexJson = PRETTY.toJson(next);
+        String documentJson = document == null ? null : GSON.toJson(document);
         if (documentJson != null && documentJson.getBytes(StandardCharsets.UTF_8).length > MAX_DOC_FILE_BYTES) {
             throw new IllegalArgumentException("讲义内容过长（超过 60 万字），请拆分后再导入。");
         }
@@ -558,8 +572,24 @@ public final class CourseHandouts {
     }
 
     private static DocEntry copy(DocEntry entry) {
-        DocEntry copy = GSON.fromJson(GSON.toJson(entry), DocEntry.class);
+        DocEntry copy = new DocEntry();
+        copy.docKey = entry.docKey;
+        copy.title = entry.title;
+        copy.format = entry.format;
+        copy.sourceKind = entry.sourceKind;
+        copy.sourcePath = entry.sourcePath;
+        copy.sourceUrl = entry.sourceUrl;
+        copy.sourceModified = entry.sourceModified;
+        copy.sourceSize = entry.sourceSize;
+        copy.fileHash = entry.fileHash;
+        copy.contentHash = entry.contentHash;
+        copy.parserVersion = entry.parserVersion;
         copy.binding = entry.binding.copy();
+        copy.sectionCount = entry.sectionCount;
+        copy.chars = entry.chars;
+        copy.importedAt = entry.importedAt;
+        copy.refreshedAt = entry.refreshedAt;
+        copy.pointsHash = entry.pointsHash;
         return copy;
     }
 }

@@ -2,6 +2,7 @@ package com.codementor.review;
 
 import com.codementor.context.ContextTarget;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.RangeMarker;
@@ -89,8 +90,12 @@ public class ExpiryWatcher implements DocumentListener {
     public void beforeDocumentChange(@NotNull DocumentEvent event) {
         if (!armed) {
             // 验证结论只对应生成它的那个文档版本。保留 VERIFYING，由验证自己的
-            // listener 取消并给出错误；这里只清除已完成/失败的旧结论。
-            session.invalidateCompletedVerifications();
+            // listener 取消并给出错误；延迟到 WriteAction 外再更新会话与 Swing，避免击键卡顿。
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (listening && session.getContext() == context) {
+                    session.invalidateCompletedVerifications();
+                }
+            }, ModalityState.any());
             return;
         }
         armed = false; // 一次性：触发后不再响应，直到下次评审重新挂载

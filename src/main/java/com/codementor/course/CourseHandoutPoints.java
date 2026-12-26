@@ -1,8 +1,5 @@
 package com.codementor.course;
 
-import com.codementor.course.CourseData.CourseView;
-import com.codementor.course.CourseData.LessonView;
-import com.codementor.course.handout.HandoutException;
 import com.codementor.course.handout.HandoutPoints;
 import com.codementor.course.handout.HandoutPointsModels;
 import com.codementor.course.handout.HandoutPointsModels.LessonPoints;
@@ -73,11 +70,26 @@ public final class CourseHandoutPoints {
 
     /** The lesson's points and whether they are current; reads the file once per session. */
     public CompletableFuture<View> view(String courseId, String lessonId) {
-        return onStorage(() -> {
+        return core.onStorage(() -> {
             HandoutPointsModels.File file = load(courseId);
             synchronized (core.lock()) {
                 return viewLocked(courseId, lessonId, file);
             }
+        });
+    }
+
+    /** Batch read for all requested lessons of one course in a single storage-thread hop. */
+    public CompletableFuture<Map<String, View>> viewsForCourse(String courseId, List<String> lessonIds) {
+        List<String> requested = lessonIds == null ? List.of() : List.copyOf(lessonIds);
+        return core.onStorage(() -> {
+            HandoutPointsModels.File file = load(courseId);
+            Map<String, View> result = new LinkedHashMap<>();
+            synchronized (core.lock()) {
+                for (String lessonId : requested) {
+                    result.put(lessonId, viewLocked(courseId, lessonId, file));
+                }
+            }
+            return Map.copyOf(result);
         });
     }
 
@@ -104,35 +116,18 @@ public final class CourseHandoutPoints {
     }
 
     private String currentHash(String courseId, String lessonId) {
-        CourseView course = core.course(courseId);
-        LessonView lesson = course == null ? null : course.lesson(lessonId);
-        return lesson == null || lesson.handoutHash() == null ? "" : lesson.handoutHash();
+        return core.handoutHashLocked(courseId, lessonId);
     }
 
     // ------------------------------------------------------------------ preparing a request
 
     /**
-     * Reads the course's handouts on the storage thread, then picks the lesson's sections on {@code executor}.
-     * {@code notes} are only used here, to pick whole-course sections; they are never part of the input.
+     * Streams the course's handouts one document at a time on the storage thread so large courses never pin
+     * every document in heap at once. {@code notes} are only used here, to pick whole-course sections.
      */
     public CompletableFuture<HandoutPoints.Input> prepare(String courseId, String lessonId, String notes,
                                                            Executor executor, BooleanSupplier cancelled) {
-        return core.handouts().sources(courseId).thenApplyAsync(sources -> {
-            String hash;
-            String title;
-            synchronized (core.lock()) {
-                hash = currentHash(courseId, lessonId);
-                CourseView course = core.course(courseId);
-                LessonView lesson = course == null ? null : course.lesson(lessonId);
-                if (lesson == null) throw new IllegalStateException("这一集已不在课程中。");
-                title = lesson.title();
-            }
-            try {
-                return HandoutPoints.select(sources, lessonId, title, notes, hash, cancelled);
-            } catch (HandoutException stopped) {
-                throw new java.util.concurrent.CompletionException(stopped);
-            }
-        }, executor);
+        return core.handouts().selectPoints(courseId, lessonId, notes, cancelled);
     }
 
     // ------------------------------------------------------------------ storing
@@ -145,10 +140,9 @@ public final class CourseHandoutPoints {
         if (points.size() < HandoutPoints.MIN_POINTS || points.size() > HandoutPoints.MAX_POINTS) {
             return CompletableFuture.failedFuture(new IllegalArgumentException(HandoutPoints.UNVERIFIED));
         }
-        return onStorage(() -> {
+        return core.onStorage(() -> {
             HandoutPointsModels.File current = load(courseId);
             HandoutPointsModels.File next;
-            String json;
             long seq;
             synchronized (core.lock()) {
                 requireCourse(courseId);
@@ -166,9 +160,10 @@ public final class CourseHandoutPoints {
                 for (HandoutPoints.Point point : points) lesson.points.add(StoredPoint.of(point));
                 next.lessons.remove(input.lessonId());
                 next.lessons.put(input.lessonId(), lesson);
-                json = bounded(next);
                 seq = core.nextSequenceLocked();
             }
+            // Serialize and enforce byte limit outside core.lock() so EDT reads never block on Gson.
+            String json = bounded(next);
             core.store().write(core.store().handoutPointsFile(courseId), json, seq);
             View view;
             synchronized (core.lock()) {
@@ -205,25 +200,6 @@ public final class CourseHandoutPoints {
     }
 
     // ------------------------------------------------------------------ storage thread
-
-    private interface StorageTask<T> {
-        T run() throws Exception;
-    }
-
-    private <T> CompletableFuture<T> onStorage(StorageTask<T> task) {
-        CompletableFuture<T> future = new CompletableFuture<>();
-        core.io().execute(() -> {
-            try {
-                future.complete(task.run());
-            } catch (IllegalArgumentException | IllegalStateException refused) {
-                future.completeExceptionally(refused);
-            } catch (Throwable error) {
-                core.errors().accept(error);
-                future.completeExceptionally(error);
-            }
-        });
-        return future;
-    }
 
     /** Storage thread only. An unreadable file is moved aside, never overwritten. */
     private HandoutPointsModels.File load(String courseId) throws IOException {
@@ -272,8 +248,30 @@ public final class CourseHandoutPoints {
     }
 
     private static HandoutPointsModels.File copy(HandoutPointsModels.File file) {
-        HandoutPointsModels.File copy = GSON.fromJson(GSON.toJson(file), HandoutPointsModels.File.class);
-        copy.normalize();
+        HandoutPointsModels.File copy = new HandoutPointsModels.File();
+        copy.version = file.version;
+        for (Map.Entry<String, LessonPoints> entry : file.lessons.entrySet()) {
+            LessonPoints src = entry.getValue();
+            LessonPoints dst = new LessonPoints();
+            dst.lessonHash = src.lessonHash;
+            dst.inputHash = src.inputHash;
+            dst.promptVersion = src.promptVersion;
+            dst.sectionsSent = src.sectionsSent;
+            dst.sectionsTotal = src.sectionsTotal;
+            dst.generatedAt = src.generatedAt;
+            dst.points = new ArrayList<>(src.points.size());
+            for (StoredPoint sp : src.points) {
+                StoredPoint cp = new StoredPoint();
+                cp.text = sp.text;
+                cp.docKey = sp.docKey;
+                cp.sectionId = sp.sectionId;
+                cp.source = sp.source;
+                cp.sourceQuote = sp.sourceQuote;
+                cp.codeQuote = sp.codeQuote;
+                dst.points.add(cp);
+            }
+            copy.lessons.put(entry.getKey(), dst);
+        }
         return copy;
     }
 }

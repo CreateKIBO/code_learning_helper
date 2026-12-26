@@ -49,7 +49,12 @@ public final class LocalCourseSource {
     }
 
     public record ScanResult(String suggestedTitle, String sourceRoot, boolean recursive,
-                             List<ScannedLesson> lessons, boolean truncated) {}
+                             List<ScannedLesson> lessons, boolean truncated, boolean hasDirectory) {
+        public ScanResult(String suggestedTitle, String sourceRoot, boolean recursive,
+                          List<ScannedLesson> lessons, boolean truncated) {
+            this(suggestedTitle, sourceRoot, recursive, lessons, truncated, !sourceRoot.isEmpty());
+        }
+    }
 
     private LocalCourseSource() {}
 
@@ -76,10 +81,12 @@ public final class LocalCourseSource {
 
         Map<String, Path> uniqueVideos = new LinkedHashMap<>();
         boolean[] truncated = {false};
+        boolean hasDirectory = false;
         for (Path item : normalized) {
             if (Files.isRegularFile(item)) {
                 if (isVideoFile(item)) addUnique(uniqueVideos, item, truncated);
             } else if (Files.isDirectory(item)) {
+                hasDirectory = true;
                 collectDirectory(item, recursive, uniqueVideos, truncated);
             }
             if (truncated[0]) break;
@@ -106,7 +113,7 @@ public final class LocalCourseSource {
 
         scanned.sort(lessonComparator());
         String suggestedTitle = suggestCourseTitle(singleRootDir, baseDir, scanned);
-        return new ScanResult(suggestedTitle, sourceRoot, recursive, List.copyOf(scanned), truncated[0]);
+        return new ScanResult(suggestedTitle, sourceRoot, recursive, List.copyOf(scanned), truncated[0], hasDirectory);
     }
 
     public static Course buildCourse(String title, String sourceRoot, boolean recursive,

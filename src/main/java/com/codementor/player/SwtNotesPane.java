@@ -60,6 +60,8 @@ final class SwtNotesPane {
     private final Runnable autosave = this::flushPending;
     private List<LessonContent.AlternateView> alternates = List.of();
     private Color link;
+    private String renderedSubtitles = "";
+    private String lastSyncedNotes;
 
     private String courseId;
     private String lessonId;
@@ -310,6 +312,8 @@ final class SwtNotesPane {
         lessonTitle = title;
         loaded = false;
         dirty = false;
+        renderedSubtitles = "";
+        lastSyncedNotes = null;
         replaceText(notes, "");
         replaceText(subtitles, "");
         updateVersions(List.of());
@@ -321,10 +325,14 @@ final class SwtNotesPane {
         if (!snapshot.courseId().equals(courseId) || !snapshot.lessonId().equals(lessonId)) return;
         String subtitleText = snapshot.subtitles().isBlank()
                 ? "本集还没有字幕，可在 IDEA「跟课助手」里读取或导入。" : snapshot.subtitles();
-        if (!subtitles.getText().equals(subtitleText)) replaceText(subtitles, subtitleText);
+        if (!subtitleText.equals(renderedSubtitles)) {
+            renderedSubtitles = subtitleText;
+            replaceText(subtitles, subtitleText);
+        }
         updateVersions(snapshot.alternates());
         if (!loaded) {
             loaded = true;
+            lastSyncedNotes = snapshot.notes();
             replaceText(notes, snapshot.notes());
             histories.computeIfAbsent(key(), k -> new NotesUndoHistory());
             setEnabled(true);
@@ -332,9 +340,14 @@ final class SwtNotesPane {
             return;
         }
         // Another editor changed the shared notes. Local unsaved typing wins and is saved next.
-        if (dirty || composing() || notes.getText().equals(snapshot.notes())) return;
+        if (dirty || composing() || snapshot.notes().equals(lastSyncedNotes)) return;
+        if (notes.getText().equals(snapshot.notes())) {
+            lastSyncedNotes = snapshot.notes();
+            return;
+        }
         int caret = notes.getCaretOffset();
         int top = notes.getTopIndex();
+        lastSyncedNotes = snapshot.notes();
         replaceText(notes, snapshot.notes());
         notes.setCaretOffset(Math.min(caret, notes.getCharCount()));
         notes.setTopIndex(top);
@@ -380,6 +393,7 @@ final class SwtNotesPane {
         String course = courseId;
         String lesson = lessonId;
         String text = notes.getText();
+        lastSyncedNotes = text;
         long revision = editRevision;
         setStatus("保存中…");
         // Direct hand-over (thread-safe): on close or IDE exit the EDT may not run queued work in time.
@@ -457,6 +471,10 @@ final class SwtNotesPane {
     }
 
     private void updateVersions(List<LessonContent.AlternateView> items) {
+        boolean tabMatches = items.isEmpty()
+                ? (versionsTab == null || versionsTab.isDisposed())
+                : (versionsTab != null && !versionsTab.isDisposed());
+        if (items.equals(alternates) && tabMatches) return;
         alternates = items;
         versions.removeAll();
         for (LessonContent.AlternateView item : items) {

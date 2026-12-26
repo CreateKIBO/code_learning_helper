@@ -179,11 +179,11 @@ final class HandoutListView extends JPanel {
     void showCourse(@Nullable CourseView view) {
         if (disposed) return;
         boolean sameCourse = view != null && course != null && view.id().equals(course.id());
-        boolean namesChanged = !Objects.equals(view, course);
+        boolean namesChanged = !sameLessonNames(view, course);
         course = view;
         loadPoints();
         if (sameCourse) {
-            // Lesson names may have changed; the list itself arrives through the listener.
+            // Lesson names may have changed; playback seconds ticks must not trigger pointless list repaints.
             if (namesChanged) list.repaint();
             updateButtons();
             return;
@@ -191,6 +191,18 @@ final class HandoutListView extends JPanel {
         if (loading != null) loading.cancel(false);
         loading = null;
         load(true);
+    }
+
+    private static boolean sameLessonNames(@Nullable CourseView a, @Nullable CourseView b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (!a.id().equals(b.id()) || a.lessons().size() != b.lessons().size()) return false;
+        for (int i = 0; i < a.lessons().size(); i++) {
+            LessonView la = a.lessons().get(i);
+            LessonView lb = b.lessons().get(i);
+            if (!la.id().equals(lb.id()) || !la.title().equals(lb.title())) return false;
+        }
+        return true;
     }
 
     /** Shows the current lesson's learning points; reading them never calls a model. */

@@ -15,7 +15,6 @@ import org.eclipse.swt.browser.ProgressListener;
 import org.eclipse.swt.custom.CLabel;
 import org.eclipse.swt.custom.SashForm;
 import org.eclipse.swt.graphics.Color;
-import org.eclipse.swt.graphics.GC;
 import org.eclipse.swt.graphics.Point;
 import org.eclipse.swt.graphics.Rectangle;
 import org.eclipse.swt.layout.FillLayout;
@@ -24,7 +23,6 @@ import org.eclipse.swt.layout.GridLayout;
 import org.eclipse.swt.layout.RowData;
 import org.eclipse.swt.layout.RowLayout;
 import org.eclipse.swt.widgets.Button;
-import org.eclipse.swt.widgets.Canvas;
 import org.eclipse.swt.widgets.Composite;
 import org.eclipse.swt.widgets.Control;
 import org.eclipse.swt.widgets.Display;
@@ -70,15 +68,15 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     private Composite toolbarDivider;
     private CLabel title;
     private Composite commands;
-    private final List<ToolbarChip> chips = new ArrayList<>();
+    private final List<SwtToolbarChip> chips = new ArrayList<>();
     private final List<Composite> separators = new ArrayList<>();
-    private ToolbarChip previous;
-    private ToolbarChip next;
-    private ToolbarChip playPause;
-    private ToolbarChip pinToggle;
-    private ToolbarChip cleanToggle;
-    private ToolbarChip notesToggle;
-    private ToolbarChip moreChip;
+    private SwtToolbarChip previous;
+    private SwtToolbarChip next;
+    private SwtToolbarChip playPause;
+    private SwtToolbarChip pinToggle;
+    private SwtToolbarChip cleanToggle;
+    private SwtToolbarChip notesToggle;
+    private SwtToolbarChip moreChip;
     private SashForm sash;
     private Browser browser;
     private BrowserFunction bridge;
@@ -94,15 +92,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     private PlayerGeometry.Rect afterNotes;
     private int videoWidthBeforeNotes;
     private final List<Shell> popups = new ArrayList<>();
-    private final List<Color> themeColors = new ArrayList<>();
-    private Color themeBg;
-    private Color themeFg;
-    private Color themeMuted;
-    private Color themeDivider;
-    private Color themeHoverBg;
-    private Color themeActiveBg;
-    private Color themeActiveBorder;
-    private Theme appliedTheme;
+    private final SwtPlayerTheme palette = new SwtPlayerTheme();
     private Shell opacityPopover;
     private int currentAlpha = 255;
     private int targetAlpha = 255;
@@ -269,7 +259,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     private void create(OpenRequest first) {
         preferences = first.preferences();
         if (preferences.pin() != PlayerPreferences.PinMode.NEVER) lastActivePin = preferences.pin();
-        boolean dark = isDark(first.theme().background());
+        boolean dark = SwtPlayerTheme.isDark(first.theme().background());
         display.setData("org.eclipse.swt.internal.win32.useDarkModeExplorerTheme", dark);
         display.setData("org.eclipse.swt.internal.win32.useShellTitleColoring", dark);
         shell = new Shell(display, SWT.SHELL_TRIM);
@@ -388,8 +378,8 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         }
     }
 
-    private ToolbarChip chip(String text, boolean toggle, String tooltip, Runnable action) {
-        ToolbarChip item = new ToolbarChip(commands, text, toggle, tooltip, action);
+    private SwtToolbarChip chip(String text, boolean toggle, String tooltip, Runnable action) {
+        SwtToolbarChip item = new SwtToolbarChip(commands, text, toggle, tooltip, action);
         chips.add(item);
         return item;
     }
@@ -406,8 +396,12 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         Point size = anchor.getSize();
         Point location = anchor.toDisplay(0, size.y + 2);
         menu.setLocation(location);
+        // Register Hide before setVisible(true): on Win32 SWT, TrackPopupMenu fires SWT.Hide synchronously
+        // before setVisible returns, so registering afterward would never dispose the native HMENU.
+        menu.addListener(SWT.Hide, event -> display.asyncExec(() -> {
+            if (!menu.isDisposed()) menu.dispose();
+        }));
         menu.setVisible(true);
-        menu.addListener(SWT.Hide, event -> display.asyncExec(menu::dispose));
     }
 
     private void fillPinMenu(Menu menu) {
@@ -503,7 +497,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         outerLayout.marginWidth = 1;
         outerLayout.marginHeight = 1;
         popover.setLayout(outerLayout);
-        if (themeDivider != null) popover.setBackground(themeDivider);
+        if (palette.divider() != null) popover.setBackground(palette.divider());
 
         Composite card = new Composite(popover, SWT.NONE);
         GridLayout layout = new GridLayout(1, false);
@@ -511,8 +505,8 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         layout.marginHeight = 10;
         layout.verticalSpacing = 8;
         card.setLayout(layout);
-        if (themeBg != null) card.setBackground(themeBg);
-        if (themeFg != null) card.setForeground(themeFg);
+        if (palette.bg() != null) card.setBackground(palette.bg());
+        if (palette.fg() != null) card.setForeground(palette.fg());
 
         Composite header = new Composite(card, SWT.NONE);
         header.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
@@ -520,18 +514,18 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         headerLayout.marginWidth = 0;
         headerLayout.marginHeight = 0;
         header.setLayout(headerLayout);
-        if (themeBg != null) header.setBackground(themeBg);
+        if (palette.bg() != null) header.setBackground(palette.bg());
 
         Label heading = new Label(header, SWT.NONE);
         heading.setText("失去焦点时的不透明度");
-        if (themeBg != null) heading.setBackground(themeBg);
-        if (themeFg != null) heading.setForeground(themeFg);
+        if (palette.bg() != null) heading.setBackground(palette.bg());
+        if (palette.fg() != null) heading.setForeground(palette.fg());
 
         Label valueLabel = new Label(header, SWT.RIGHT);
         valueLabel.setLayoutData(new GridData(SWT.END, SWT.CENTER, true, false));
         valueLabel.setText(preferences.inactiveOpacityPercent() + "%");
-        if (themeBg != null) valueLabel.setBackground(themeBg);
-        if (themeFg != null) valueLabel.setForeground(themeFg);
+        if (palette.bg() != null) valueLabel.setBackground(palette.bg());
+        if (palette.fg() != null) valueLabel.setForeground(palette.fg());
 
         Scale scale = new Scale(card, SWT.HORIZONTAL);
         GridData scaleData = new GridData(SWT.FILL, SWT.CENTER, true, false);
@@ -542,14 +536,14 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         scale.setIncrement(5);
         scale.setPageIncrement(10);
         scale.setSelection(preferences.inactiveOpacityPercent());
-        if (themeBg != null) scale.setBackground(themeBg);
-        if (themeFg != null) scale.setForeground(themeFg);
+        if (palette.bg() != null) scale.setBackground(palette.bg());
+        if (palette.fg() != null) scale.setForeground(palette.fg());
 
         Button enabledCheck = new Button(card, SWT.CHECK);
         enabledCheck.setText("启用失焦半透明（鼠标移入自动恢复清晰）");
         enabledCheck.setSelection(preferences.translucent());
-        if (themeBg != null) enabledCheck.setBackground(themeBg);
-        if (themeFg != null) enabledCheck.setForeground(themeFg);
+        if (palette.bg() != null) enabledCheck.setBackground(palette.bg());
+        if (palette.fg() != null) enabledCheck.setForeground(palette.fg());
 
         Composite presets = new Composite(card, SWT.NONE);
         presets.setLayoutData(new GridData(SWT.FILL, SWT.CENTER, true, false));
@@ -560,17 +554,17 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
         presetRow.marginBottom = 0;
         presetRow.spacing = 4;
         presets.setLayout(presetRow);
-        if (themeBg != null) presets.setBackground(themeBg);
+        if (palette.bg() != null) presets.setBackground(palette.bg());
 
-        List<ToolbarChip> presetChips = new ArrayList<>();
+        List<SwtToolbarChip> presetChips = new ArrayList<>();
         Runnable syncPresetSelection = () -> {
             int current = preferences.inactiveOpacityPercent();
-            for (ToolbarChip chip : presetChips) {
+            for (SwtToolbarChip chip : presetChips) {
                 chip.setSelection(preferences.translucent() && (current + "%").equals(chip.getText()));
             }
         };
         for (int preset : new int[]{35, 50, 65, 75, 90}) {
-            ToolbarChip chip = new ToolbarChip(presets, preset + "%", false, "设为 " + preset + "% 不透明", () -> {
+            SwtToolbarChip chip = new SwtToolbarChip(presets, preset + "%", false, "设为 " + preset + "% 不透明", () -> {
                 preferences = preferences.withTranslucent(true).withInactiveOpacityPercent(preset);
                 enabledCheck.setSelection(true);
                 scale.setSelection(preset);
@@ -579,15 +573,15 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
                 setShellAlphaImmediate(preferences.inactiveAlpha());
                 display.timerExec(250, opacitySave);
             });
-            chip.applyTheme(themeBg, themeFg, themeMuted, themeHoverBg, themeActiveBg, themeActiveBorder);
+            chip.applyTheme(palette);
             presetChips.add(chip);
         }
         syncPresetSelection.run();
 
         Label hint = new Label(card, SWT.NONE);
         hint.setText("拖动滑块即可实时预览窗口透明效果 · Esc 关闭");
-        if (themeBg != null) hint.setBackground(themeBg);
-        if (themeMuted != null) hint.setForeground(themeMuted);
+        if (palette.bg() != null) hint.setBackground(palette.bg());
+        if (palette.muted() != null) hint.setForeground(palette.muted());
 
         scale.addListener(SWT.Selection, event -> {
             int percent = PlayerPreferences.clampOpacityPercent(scale.getSelection());
@@ -788,7 +782,7 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     private void apply(OpenRequest next) {
         String previousLessonId = request == null ? null : request.lessonId();
         request = next;
-        if (next.theme() != null && !next.theme().equals(appliedTheme)) {
+        if (next.theme() != null && !next.theme().equals(palette.applied())) {
             applyTheme(next.theme());
         }
         syncToolbarToggles();
@@ -874,19 +868,10 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
             display.timerExec(-1, resizeNudge);
         }
         if (bridge != null && !bridge.isDisposed()) bridge.dispose();
-        for (Color allocated : themeColors) if (!allocated.isDisposed()) allocated.dispose();
-        themeColors.clear();
-        themeBg = null;
-        themeFg = null;
-        themeMuted = null;
-        themeDivider = null;
-        themeHoverBg = null;
-        themeActiveBg = null;
-        themeActiveBorder = null;
+        palette.dispose();
         chips.clear();
         separators.clear();
         popups.clear();
-        appliedTheme = null;
         request = null;
         notes = null;
         sash = null;
@@ -1095,60 +1080,24 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
     }
 
     private void applyTheme(Theme theme) {
-        List<Color> previousColors = themeColors.isEmpty() ? List.of() : List.copyOf(themeColors);
-        themeColors.clear();
-        appliedTheme = theme;
-        Color background = color(theme.background());
-        Color foreground = color(theme.foreground());
-        Color muted = color(theme.muted());
-        Color divider = color(blend(theme.background(), theme.muted(), 0.30));
-        Color hoverBg = color(blend(theme.background(), theme.foreground(), 0.12));
-        Color activeBg = color(blend(theme.background(), theme.link(), 0.24));
-        Color activeBorder = color(blend(theme.background(), theme.link(), 0.62));
-        themeBg = background;
-        themeFg = foreground;
-        themeMuted = muted;
-        themeDivider = divider;
-        themeHoverBg = hoverBg;
-        themeActiveBg = activeBg;
-        themeActiveBorder = activeBorder;
+        List<Color> previousColors = palette.rebuild(display, theme);
         for (Control control : new Control[]{shell, toolbar, title, commands}) {
-            control.setBackground(background);
-            control.setForeground(foreground);
+            control.setBackground(palette.bg());
+            control.setForeground(palette.fg());
         }
-        for (ToolbarChip chip : chips) {
-            chip.applyTheme(background, foreground, muted, hoverBg, activeBg, activeBorder);
+        for (SwtToolbarChip chip : chips) {
+            chip.applyTheme(palette);
         }
-        for (Composite sep : separators) sep.setBackground(divider);
-        toolbarDivider.setBackground(divider);
-        sash.setBackground(divider);
-        notes.applyTheme(background, foreground, color(theme.editorBackground()), color(theme.editorForeground()),
-                color(theme.link()), muted, divider);
-        for (Color old : previousColors) if (!old.isDisposed()) old.dispose();
-    }
-
-    private Color color(int rgb) {
-        Color created = new Color(display, rgb >> 16 & 0xFF, rgb >> 8 & 0xFF, rgb & 0xFF);
-        themeColors.add(created);
-        return created;
+        for (Composite sep : separators) sep.setBackground(palette.divider());
+        toolbarDivider.setBackground(palette.divider());
+        sash.setBackground(palette.divider());
+        notes.applyTheme(palette.bg(), palette.fg(), palette.editorBg(), palette.editorFg(),
+                palette.link(), palette.muted(), palette.divider());
+        SwtPlayerTheme.disposeColors(previousColors);
     }
 
     private static String escapeMnemonic(String text) {
         return text == null ? "" : text.replace("&", "&&");
-    }
-
-    private static boolean isDark(int rgb) {
-        int r = rgb >> 16 & 0xFF;
-        int g = rgb >> 8 & 0xFF;
-        int b = rgb & 0xFF;
-        return (r * 299 + g * 587 + b * 114) / 1000 < 128;
-    }
-
-    private static int blend(int baseRgb, int mixRgb, double ratio) {
-        int r = (int) Math.round((baseRgb >> 16 & 0xFF) * (1 - ratio) + (mixRgb >> 16 & 0xFF) * ratio);
-        int g = (int) Math.round((baseRgb >> 8 & 0xFF) * (1 - ratio) + (mixRgb >> 8 & 0xFF) * ratio);
-        int b = (int) Math.round((baseRgb & 0xFF) * (1 - ratio) + (mixRgb & 0xFF) * ratio);
-        return (Math.max(0, Math.min(255, r)) << 16) | (Math.max(0, Math.min(255, g)) << 8) | Math.max(0, Math.min(255, b));
     }
 
     private static PlayerGeometry.Rect rect(Rectangle rectangle) {
@@ -1166,166 +1115,5 @@ final class WindowsFloatingPlayer implements CoursePlayerHost {
 
     private static void edt(Runnable action) {
         ApplicationManager.getApplication().invokeLater(action, ModalityState.any());
-    }
-
-    /**
-     * Theme-aware rounded toolbar button. Replaces native Win32 ToolBar items, which draw an unreadable
-     * light halftone checkerboard on checked buttons under dark themes.
-     */
-    private static final class ToolbarChip extends Canvas {
-        private static final int PAD_X = 9;
-        private static final int PAD_Y = 4;
-
-        private String text;
-        private final boolean toggle;
-        private final Runnable onClick;
-        private boolean selected;
-        private boolean hovered;
-        private boolean pressed;
-        private String measuredText;
-        private org.eclipse.swt.graphics.Font measuredFont;
-        private Point measuredExtent;
-        private Color bg;
-        private Color fg;
-        private Color muted;
-        private Color hoverBg;
-        private Color activeBg;
-        private Color activeBorder;
-
-        ToolbarChip(Composite parent, String text, boolean toggle, String tooltip, Runnable onClick) {
-            super(parent, SWT.DOUBLE_BUFFERED);
-            this.text = text;
-            this.toggle = toggle;
-            this.onClick = onClick;
-            setToolTipText(tooltip);
-            addListener(SWT.Paint, event -> paint(event.gc));
-            addListener(SWT.MouseEnter, event -> {
-                hovered = true;
-                updateCursor();
-                redraw();
-            });
-            addListener(SWT.MouseExit, event -> {
-                hovered = false;
-                pressed = false;
-                redraw();
-            });
-            addListener(SWT.MouseDown, event -> {
-                if (event.button == 1 && isEnabled()) {
-                    pressed = true;
-                    redraw();
-                }
-            });
-            addListener(SWT.MouseUp, event -> {
-                if (event.button == 1 && pressed) {
-                    pressed = false;
-                    boolean inside = getClientArea().contains(event.x, event.y);
-                    if (inside && isEnabled()) activate();
-                    else redraw();
-                }
-            });
-            addListener(SWT.KeyDown, event -> {
-                if (isEnabled() && (event.character == ' ' || event.keyCode == SWT.CR || event.keyCode == SWT.KEYPAD_CR)) {
-                    activate();
-                }
-            });
-        }
-
-        void applyTheme(Color background, Color foreground, Color mutedColor,
-                        Color hoverBackground, Color activeBackground, Color activeBorderColor) {
-            this.bg = background;
-            this.fg = foreground;
-            this.muted = mutedColor;
-            this.hoverBg = hoverBackground;
-            this.activeBg = activeBackground;
-            this.activeBorder = activeBorderColor;
-            setBackground(background);
-            setForeground(foreground);
-            redraw();
-        }
-
-        String getText() { return text; }
-
-        void setText(String value) {
-            if (value == null || value.equals(text)) return;
-            text = value;
-            if (!getParent().isDisposed()) getParent().layout(true);
-            redraw();
-        }
-
-        boolean getSelection() { return selected; }
-
-        void setSelection(boolean value) {
-            if (selected == value) return;
-            selected = value;
-            redraw();
-        }
-
-        @Override
-        public void setEnabled(boolean enabled) {
-            super.setEnabled(enabled);
-            if (!enabled) {
-                hovered = false;
-                pressed = false;
-            }
-            updateCursor();
-            redraw();
-        }
-
-        @Override
-        public Point computeSize(int wHint, int hHint, boolean changed) {
-            org.eclipse.swt.graphics.Font font = getFont();
-            if (changed || measuredExtent == null || !text.equals(measuredText) || font != measuredFont) {
-                GC gc = new GC(this);
-                try {
-                    measuredExtent = gc.textExtent(text);
-                    measuredText = text;
-                    measuredFont = font;
-                } finally {
-                    gc.dispose();
-                }
-            }
-            int width = wHint == SWT.DEFAULT ? measuredExtent.x + PAD_X * 2 : wHint;
-            int height = hHint == SWT.DEFAULT ? measuredExtent.y + PAD_Y * 2 : hHint;
-            return new Point(width, height);
-        }
-
-        private void activate() {
-            if (toggle) selected = !selected;
-            redraw();
-            onClick.run();
-        }
-
-        private void updateCursor() {
-            setCursor(isEnabled() ? getDisplay().getSystemCursor(SWT.CURSOR_HAND) : null);
-        }
-
-        private void paint(GC gc) {
-            gc.setAntialias(SWT.ON);
-            gc.setTextAntialias(SWT.ON);
-            Rectangle area = getClientArea();
-            if (bg != null) {
-                gc.setBackground(bg);
-                gc.fillRectangle(area);
-            }
-            if (isEnabled() && area.width > 2 && area.height > 2) {
-                if (selected && activeBg != null) {
-                    gc.setBackground(activeBg);
-                    gc.fillRoundRectangle(0, 0, area.width - 1, area.height - 1, 6, 6);
-                    if (activeBorder != null) {
-                        gc.setForeground(activeBorder);
-                        gc.drawRoundRectangle(0, 0, area.width - 1, area.height - 1, 6, 6);
-                    }
-                } else if ((hovered || pressed) && hoverBg != null) {
-                    gc.setBackground(hoverBg);
-                    gc.fillRoundRectangle(0, 0, area.width - 1, area.height - 1, 6, 6);
-                }
-            }
-            Color textColor = isEnabled() ? fg : muted;
-            if (textColor != null) gc.setForeground(textColor);
-            Point extent = gc.textExtent(text);
-            int x = Math.max(0, (area.width - extent.x) / 2);
-            int y = Math.max(0, (area.height - extent.y) / 2);
-            gc.drawText(text, x, y, true);
-        }
     }
 }

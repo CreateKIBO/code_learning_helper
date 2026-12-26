@@ -50,6 +50,8 @@ public final class FeishuFetcher {
     /** The page as received: final address, status, decoded HTML, its byte count and Last-Modified (or 0). */
     public record Fetched(URI uri, int status, String html, int bytes, long lastModified) {}
 
+    private static volatile HttpClient sharedDefaultClient;
+
     private final Policy policy;
     private final HttpClient client;
 
@@ -59,11 +61,34 @@ public final class FeishuFetcher {
 
     public FeishuFetcher(Policy policy) {
         this.policy = policy;
+        // Share one anonymous client for default connect timeout so repeated imports do not leak
+        // JDK 17 SelectorManager threads and keep-alive pools.
+        this.client = Policy.DEFAULT.connectTimeout().equals(policy.connectTimeout())
+                ? defaultClient()
+                : newClient(policy.connectTimeout());
+    }
+
+    private static HttpClient defaultClient() {
+        HttpClient existing = sharedDefaultClient;
+        if (existing != null) return existing;
+        synchronized (FeishuFetcher.class) {
+            if (sharedDefaultClient == null) {
+                sharedDefaultClient = newClient(Policy.DEFAULT.connectTimeout());
+            }
+            return sharedDefaultClient;
+        }
+    }
+
+    private static HttpClient newClient(Duration connectTimeout) {
         // Deliberately no cookieHandler and no authenticator: the visit is anonymous.
-        this.client = HttpClient.newBuilder()
-                .connectTimeout(policy.connectTimeout())
+        return HttpClient.newBuilder()
+                .connectTimeout(connectTimeout)
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
+    }
+
+    HttpClient clientForTests() {
+        return client;
     }
 
     static HttpRequest request(URI uri, Duration timeout) {

@@ -24,7 +24,6 @@ import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.awt.GridLayout;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -66,7 +65,7 @@ final class LocalCourseImportDialog extends DialogWrapper {
             @Override public void changedUpdate(javax.swing.event.DocumentEvent e) {}
         });
 
-        boolean hasDirectory = selections.stream().anyMatch(Files::isDirectory);
+        boolean hasDirectory = initial.hasDirectory();
         recursiveBox.setSelected(initial.recursive());
         recursiveBox.setEnabled(hasDirectory);
         recursiveBox.setToolTipText(hasDirectory

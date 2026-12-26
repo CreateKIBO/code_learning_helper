@@ -184,6 +184,9 @@ public final class HandoutSlicer {
             size += partSize;
         }
 
+        private static final java.util.regex.Pattern INLINE_CODE =
+                java.util.regex.Pattern.compile("`([^`\\n]{1,120})`");
+
         HandoutModels.Section build(String docSeed, int order) {
             HandoutModels.Section section = new HandoutModels.Section();
             section.locator = continued == 0 ? draft.locator : draft.locator + "（续 " + (continued + 1) + "）";
@@ -194,8 +197,10 @@ public final class HandoutSlicer {
             section.id = HandoutKeys.sectionId(docSeed, section.locator, order);
             StringBuilder symbolSource = new StringBuilder();
             for (HandoutModels.CodeBlock block : codes) symbolSource.append(block.code).append('\n');
-            java.util.regex.Matcher inline = java.util.regex.Pattern.compile("`([^`\\n]{1,120})`").matcher(section.text);
-            while (inline.find()) symbolSource.append(inline.group(1)).append('\n');
+            if (section.text.indexOf('`') >= 0) {
+                java.util.regex.Matcher inline = INLINE_CODE.matcher(section.text);
+                while (inline.find()) symbolSource.append(inline.group(1)).append('\n');
+            }
             section.symbols = new ArrayList<>(JavaSymbols.extract(symbolSource.toString()));
             return section;
         }

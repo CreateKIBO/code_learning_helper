@@ -473,12 +473,16 @@ public final class ReviewCoordinator implements Disposable {
         String projectKey = LearnerMemoryService.projectKey(project);
         LearnerMemoryService memory = LearnerMemoryService.getInstance();
         ReviewSession session = ReviewSession.getInstance(project);
+        java.util.List<LearnerSignal> batch = new java.util.ArrayList<>(suggestions.size());
         for (Suggestion suggestion : suggestions) {
             // 已被标为误报的建议（例如从缓存恢复时）不再记入。
             if (session.getFeedback(suggestion.getId()) == FeedbackType.FALSE_POSITIVE) continue;
             LearnerSignal signal = LearnerMemoryBridge.reviewSignal(
                     context, suggestion, learningReviewId, courseId);
-            if (signal != null) memory.core().record(signal, projectKey);
+            if (signal != null) batch.add(signal);
+        }
+        if (!batch.isEmpty()) {
+            memory.core().recordAll(batch, projectKey);
         }
     }
 
